@@ -1,0 +1,84 @@
+name: "CI: Audit"
+
+# Daily dependency hygiene: security advisories fail the run (so the scheduled
+# failure email is the alert); outdated-dependency reports land in the job
+# summary without failing. Also runs when a lockfile changes on main.
+on:
+  schedule:
+    - cron: "17 6 * * *" # daily, 06:17 UTC (off the top-of-hour rush)
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.lock"
+      - "examples/temporal-ts/package-lock.json"
+      - "examples/temporal-py/requirements.txt"
+      - ".github/workflows/audit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  # ──────────────────────────────────────────────────────────────
+  # Rust workspace: RustSec advisories (fatal) + outdated report.
+  # ──────────────────────────────────────────────────────────────
+  rust:
+    name: "Rust · cargo audit + outdated"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-outdated
+      - name: Security advisories (RustSec)
+        run: cargo audit
+      - name: Outdated dependencies (report only)
+        if: always()
+        run: |
+          {
+            echo "## cargo outdated (root deps)"
+            echo '```'
+            cargo outdated --workspace --root-deps-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ──────────────────────────────────────────────────────────────
+  # TS example: npm advisories (fatal at high+) + outdated report.
+  # ──────────────────────────────────────────────────────────────
+  ts-example:
+    name: "TS example · npm audit"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/temporal-ts
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+      - name: Security advisories
+        run: npm audit --audit-level=high
+      - name: Outdated dependencies (report only)
+        if: always()
+        run: |
+          {
+            echo "## npm outdated (examples/temporal-ts)"
+            echo '```'
+            npm outdated || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ──────────────────────────────────────────────────────────────
+  # Python example: PyPI advisories via pip-audit (fatal).
+  # ──────────────────────────────────────────────────────────────
+  py-example:
+    name: "Python example · pip-audit"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+      - name: Security advisories
+        run: pipx run pip-audit -r examples/temporal-py/requirements.txt
