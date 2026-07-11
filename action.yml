@@ -1,0 +1,80 @@
+name: hiker
+author: jalbarrang
+description: >-
+  Install the hiker binary from GitHub Releases (no cargo needed) and
+  optionally check or verify architectural intent (.tent specs).
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  version:
+    description: >-
+      Exact hiker version to install (e.g. 1.2.3). Defaults to the action's
+      own tag when pinned to an exact release (vX.Y.Z), otherwise the latest
+      release on the channel.
+    default: ""
+  channel:
+    description: "Release channel when no version is resolved: stable or beta."
+    default: "stable"
+  spec:
+    description: >-
+      Path to a .tent file (or directory). When set, runs `hiker check` —
+      or `hiker verify` when `facts` is also set.
+    default: ""
+  facts:
+    description: >-
+      Path to an extracted facts JSON file. Together with `spec`, runs
+      `hiker verify <spec> --facts <facts>`.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install hiker (Linux/macOS)
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        IN_VERSION: ${{ inputs.version }}
+        IN_CHANNEL: ${{ inputs.channel }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        v="$IN_VERSION"
+        # Pinning the action to an exact release tag installs that same version.
+        if [ -z "$v" ] && printf '%s' "$ACTION_REF" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+          v="${ACTION_REF#v}"
+        fi
+        if [ -n "$v" ]; then
+          sh "${{ github.action_path }}/install" --version "$v"
+        else
+          sh "${{ github.action_path }}/install" --channel "$IN_CHANNEL"
+        fi
+        echo "$HOME/.hiker/bin" >> "$GITHUB_PATH"
+
+    - name: Install hiker (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        IN_VERSION: ${{ inputs.version }}
+        IN_CHANNEL: ${{ inputs.channel }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        $v = $env:IN_VERSION
+        if (-not $v -and $env:ACTION_REF -match '^v\d+\.\d+\.\d+') {
+          $v = $env:ACTION_REF -replace '^v', ''
+        }
+        & "${{ github.action_path }}/install.ps1" -Channel $env:IN_CHANNEL -Version $v
+        Add-Content $env:GITHUB_PATH (Join-Path $HOME '.hiker\bin')
+
+    - name: hiker check / verify
+      if: inputs.spec != ''
+      shell: bash
+      env:
+        SPEC: ${{ inputs.spec }}
+        FACTS: ${{ inputs.facts }}
+      run: |
+        if [ -n "$FACTS" ]; then
+          hiker verify "$SPEC" --facts "$FACTS"
+        else
+          hiker check "$SPEC"
+        fi

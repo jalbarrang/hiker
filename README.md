@@ -81,6 +81,28 @@ user PATH (restart the terminal to pick it up).
 
 Or build from source: `cargo build --release -p hiker` → `target/release/hiker`.
 
+**GitHub Actions (no install step):**
+
+```yaml
+- uses: jalbarrang/hiker@v0
+  with:
+    spec: .hiker/temporal.tent          # runs `hiker check`
+```
+
+```yaml
+- uses: jalbarrang/hiker@v0
+  with:
+    spec: examples/architecture.tent    # with facts: runs `hiker verify`
+    facts: .hiker-cache/facts.json
+```
+
+Omit `spec` to just install the binary onto `PATH` and run `hiker` yourself
+(e.g. `hiker gen` before your test step). Inputs: `version` (exact, e.g.
+`1.2.3`), `channel` (`stable` | `beta`), `spec`, `facts`. Pinning the action to
+an exact release tag (`@v1.2.3`) installs that same hiker version; the moving
+major tag (`@v0`) tracks the latest stable. Linux, macOS, and Windows runners
+are supported.
+
 ## Commands
 
 ```sh
@@ -153,6 +175,7 @@ crates/hiker/        the compiler + CLI (lexer, parser, checker, backends)
 examples/temporal*   systems-under-test (Rust / TS / Python) that the tests run against
 skills/hiker/        the agent skill: how to author and check intent
 scripts/ + install   release-version resolver + channel-aware installer (install.ps1 = Windows)
+action.yml           composite GitHub Action: install hiker + check/verify in CI
 docs/RELEASING.md    the release/channel model
 ```
 

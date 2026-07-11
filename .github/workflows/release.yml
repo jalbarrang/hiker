@@ -109,6 +109,7 @@ jobs:
     needs: [version, build]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -122,6 +123,16 @@ jobs:
           target_commitish: ${{ github.sha }}
           files: dist/*
           fail_on_unmatched_files: true
+
+      # Keep the moving major tag (v0, v1, ...) on the latest stable release so
+      # consumers of the composite action can pin `uses: jalbarrang/hiker@v1`.
+      - name: Move major tag
+        if: needs.version.outputs.prerelease == 'false'
+        run: |
+          v="${{ needs.version.outputs.version }}"
+          major="v${v%%.*}"
+          git tag -f "$major" "${{ github.sha }}"
+          git push -f origin "refs/tags/$major"
 
   # ── Publish the crate to crates.io (stable only, after the GitHub Release) ───
   # Strict sequence: runs only once `release` succeeds, and only for stable

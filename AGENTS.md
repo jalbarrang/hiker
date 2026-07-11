@@ -70,7 +70,10 @@ crate.
   `crates/hiker/Cargo.toml` by CI at build time** — do not hand-bump it. Every
   release publishes a GitHub Release with cross-compiled binaries; **stable**
   releases additionally publish the crate to crates.io (`publish-crate` job,
-  gated on the GitHub Release; needs the `CARGO_REGISTRY_TOKEN` repo secret).
+  gated on the GitHub Release; needs the `CARGO_REGISTRY_TOKEN` repo secret)
+  and force-move the major tag (`v0`, `v1`, …) that pins the composite GitHub
+  Action (`action.yml` at the repo root — it bundles `install`/`install.ps1`,
+  so those scripts' flags are part of the action's contract).
 - **Renames keep `.tent`.** The extension is independent of the binary name; the
   pun (you *pitch a tent*) is deliberate. Don't rename it.
 
