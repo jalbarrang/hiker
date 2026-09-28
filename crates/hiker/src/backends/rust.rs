@@ -181,22 +181,24 @@ mod tests {
 
     #[test]
     fn generates_expected_pieces_for_real_spec() {
-        let src = include_str!("../../../../.hiker/temporal.tent");
+        let src = include_str!("../../../../.hiker/geofence.tent");
         let spec = parse(src).unwrap();
-        let code = generate(&spec, "temporal");
+        let code = generate(&spec, "geofence");
 
         // imports
         assert!(code.contains("use proptest::prelude::*;"));
-        assert!(code.contains("use temporal::*;"));
+        assert!(code.contains("use geofence::*;"));
         // one test per law
-        assert!(code.contains("fn law_temporal_overlap("));
-        assert!(code.contains("fn law_point_in_interval("));
+        assert!(code.contains("fn law_overlaps("));
+        assert!(code.contains("fn law_contains("));
         // struct construction with the spec's field names
-        assert!(code.contains("TemporalPoint { media: p_media, t: p_t }"));
-        // oracle reflects the point-in-interval law (not interval overlap)
-        assert!(code.contains("(i.t0 <= p.t) && (p.t <= i.t1)"));
+        assert!(code.contains("Place { lat: p_lat, lon: p_lon }"));
+        // oracle pins each coordinate to its own axis (not a crossed form)
+        assert!(code.contains(
+            "(b.south <= p.lat) && (p.lat <= b.north) && (b.west <= p.lon) && (p.lon <= b.east)"
+        ));
         // calls the real impl by reference
-        assert!(code.contains("point_in_interval(&p, &i)"));
+        assert!(code.contains("contains(&b, &p)"));
         assert!(code.contains("prop_assert_eq!(actual, oracle);"));
     }
 

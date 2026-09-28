@@ -1,0 +1,42 @@
+// geofence.tent — the worked-example architectural intent.
+//
+// A geofence box has TWO independent axes: latitude (south..north) and
+// longitude (west..east). "Is this place inside this box?" is answered by
+// testing BOTH axes against the matching coordinate. The axes are not
+// interchangeable — latitude never constrains longitude.
+//
+// That is the architectural intent: keep the axes distinct, so a box that is
+// wide on one axis and narrow on the other rejects a point that is inside on
+// only one of them. Cross the axes (compare latitude against longitude bounds)
+// and `contains` answers yes for points that are plainly outside. `check`
+// can't see that bug; the generated property test can, because the law pins
+// each coordinate to its own axis.
+
+sort Place { lat: Int, lon: Int }
+sort GeoBox { south: Int, north: Int, west: Int, east: Int }
+
+// A range-to-range relation: do two boxes share any area?
+relation overlaps(a: GeoBox, b: GeoBox)
+
+// A point-to-range relation: is a place inside a box? The parameter sorts
+// differ, so you cannot quietly pass a box where a place is required — the
+// checker rejects it. That is the axis collapse as a compile error.
+relation contains(b: GeoBox, p: Place)
+
+// Two boxes overlap iff their latitude ranges intersect AND their longitude
+// ranges intersect.
+law overlaps(a, b) {
+  a.south <= b.north
+  b.south <= a.north
+  a.west <= b.east
+  b.west <= a.east
+}
+
+// A place is inside a box iff its latitude is within [south, north] and its
+// longitude within [west, east] — each coordinate tested against its own axis.
+law contains(b, p) {
+  b.south <= p.lat
+  p.lat <= b.north
+  b.west <= p.lon
+  p.lon <= b.east
+}

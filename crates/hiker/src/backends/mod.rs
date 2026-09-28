@@ -11,9 +11,14 @@
 //!   3. computes the law as an ORACLE (AND of its predicates),
 //!   4. calls the implementation of the same name,
 //!   5. asserts implementation == oracle.
+//!
+//! A language hiker doesn't ship doesn't need a crate change: `resolve` falls
+//! back to an external **plugin** (see `plugin.rs`). Built-in targets win, so
+//! `rust`/`ts`/`python` always mean the in-tree backends.
 
 use crate::ast::Spec;
 
+pub mod plugin;
 pub mod python;
 pub mod rust;
 pub mod typescript;
@@ -45,5 +50,46 @@ pub fn for_target(target: &str) -> Option<Box<dyn Backend>> {
     }
 }
 
-/// The list of known target names (for help text and validation).
+/// The list of built-in target names (for help text and validation). Targets
+/// outside this list are resolved as external plugins by `resolve`.
 pub const TARGETS: &[&str] = &["rust", "ts", "python"];
+
+/// The outcome of code generation: the file's conventional name and its code.
+/// A plugin reports both; a built-in backend derives the name from the trait.
+#[derive(Debug)]
+pub struct Generated {
+    /// The backend's conventional file name, e.g. `generated.rs`.
+    pub filename: String,
+    /// The complete generated file contents.
+    pub code: String,
+}
+
+/// A resolved `--target`: an in-tree backend or an external plugin.
+pub enum Resolved {
+    Builtin(Box<dyn Backend>),
+    Plugin(plugin::Plugin),
+}
+
+impl Resolved {
+    /// Produce this target's test file for `spec`. Only plugins can fail (a
+    /// process that won't run, exits non-zero, or answers with bad JSON);
+    /// in-tree backends always emit.
+    pub fn generate(&self, spec: &Spec, opts: &EmitOptions) -> Result<Generated, String> {
+        match self {
+            Resolved::Builtin(backend) => Ok(Generated {
+                filename: backend.default_filename().to_string(),
+                code: backend.emit(spec, opts),
+            }),
+            Resolved::Plugin(plugin) => plugin.generate(spec, opts),
+        }
+    }
+}
+
+/// Resolve a `--target` name: a built-in backend if the name matches one, else
+/// an external plugin found on disk or `PATH` (see `plugin::resolve`).
+pub fn resolve(target: &str) -> Option<Resolved> {
+    if let Some(backend) = for_target(target) {
+        return Some(Resolved::Builtin(backend));
+    }
+    plugin::resolve(target).map(Resolved::Plugin)
+}

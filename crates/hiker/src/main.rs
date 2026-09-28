@@ -7,12 +7,18 @@
 //!       directory. Prints a summary per file and exits 0 if every spec
 //!       compiles, or prints the errors and exits 1.
 //!
-//!   hiker gen <file.tent> [--target rust|ts|python] [-o <out>] [--module <name>]
+//!   hiker gen <file.tent> [--target <t>] [-o <out>] [--module <name>]
 //!       Checks first (refuses to generate from incoherent intent), then writes
 //!       the test bridge for the chosen target. `--module` is the
-//!       system-under-test crate/import/module name (default: temporal).
+//!       system-under-test crate/import/module name (default: sut).
 //!       With no `-o`, output goes to `.hiker-cache/<target>/<default-name>`.
 //!       `--crate` is accepted as an alias for `--module`.
+//!
+//!       The target may be a built-in backend (`rust`, `ts`, `python`) or any
+//!       external **backend plugin**: an executable resolved as
+//!       `.hiker/backends/<target>` or `hiker-backend-<target>` on `PATH`. A
+//!       plugin reads the checked spec as JSON on stdin and writes
+//!       `{"filename", "code"}` to stdout — see `backends/plugin.rs`.
 //!
 //!   hiker verify <file.tent> --facts <facts.json>
 //!       Checks first, then evaluates the spec's laws against facts extracted
@@ -43,8 +49,9 @@ fn main() -> ExitCode {
             eprintln!(
                 "  hiker check <path>...           (files or directories searched for .tent)"
             );
+            eprintln!("  hiker gen   <file.tent> [--target <t>] [-o <out>] [--module <name>]");
             eprintln!(
-                "  hiker gen   <file.tent> [--target {}] [-o <out>] [--module <name>]",
+                "              (built-ins: {}; any other name is an external plugin)",
                 backends::TARGETS.join("|")
             );
             eprintln!("  hiker verify <file.tent> --facts <facts.json>");
@@ -211,7 +218,7 @@ fn cmd_gen(args: &[String]) -> ExitCode {
     // Parse: <file> [--target <t>] [-o <out>] [--module <name>]
     let mut path: Option<&str> = None;
     let mut out: Option<String> = None;
-    let mut module = "temporal".to_string();
+    let mut module = "sut".to_string();
     let mut target = "rust".to_string();
     let mut i = 0;
     while i < args.len() {
@@ -249,25 +256,36 @@ fn cmd_gen(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     };
 
-    // Resolve the backend up front so we can derive a default output path.
-    let Some(backend) = backends::for_target(&target) else {
+    // Resolve the target up front: a built-in backend, else an external plugin.
+    let Some(backend) = backends::resolve(&target) else {
         eprintln!(
-            "unknown target `{target}`. known targets: {}",
+            "unknown target `{target}`. built-in targets: {}",
             backends::TARGETS.join(", ")
+        );
+        eprintln!(
+            "external backends are discovered as `.hiker/backends/{target}` \
+             or `hiker-backend-{target}` on PATH"
         );
         return ExitCode::FAILURE;
     };
-
-    // Default output: .hiker-cache/<target>/<backend default file name>.
-    let out =
-        out.unwrap_or_else(|| format!(".hiker-cache/{target}/{}", backend.default_filename()));
 
     let spec = match load_checked(path) {
         Ok(s) => s,
         Err(code) => return code,
     };
 
-    let code = backend.emit(&spec, &EmitOptions { module });
+    // A plugin reports its own file name, so generation runs before the default
+    // output path can be derived.
+    let generated = match backend.generate(&spec, &EmitOptions { module }) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    // Default output: .hiker-cache/<target>/<backend's file name>.
+    let out = out.unwrap_or_else(|| format!(".hiker-cache/{target}/{}", generated.filename));
     // Create the output directory (e.g. .hiker-cache/rust/) if needed.
     if let Some(parent) = std::path::Path::new(&out).parent() {
         if !parent.as_os_str().is_empty() {
@@ -277,7 +295,7 @@ fn cmd_gen(args: &[String]) -> ExitCode {
             }
         }
     }
-    if let Err(e) = std::fs::write(&out, &code) {
+    if let Err(e) = std::fs::write(&out, &generated.code) {
         eprintln!("error: cannot write `{out}`: {e}");
         return ExitCode::FAILURE;
     }

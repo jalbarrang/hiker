@@ -8,16 +8,17 @@ before writing or editing any spec. Per-command flows live next to this file
 
 ```sh
 hiker check  [<path>...]
-hiker gen    <file.tent> [--target rust|ts|python] [-o <out>] [--module <name>]
+hiker gen    <file.tent> [--target <name>] [-o <out>] [--module <name>]
 hiker verify <file.tent> --facts <facts.json>
 ```
 
 - `check` paths may be `.tent` files or directories (searched recursively for
   `.tent`). With no paths it reads `.hikerconf` from the current directory —
   JSON: `{ "files": [".hiker/**/*.tent"] }` (glob patterns).
-- `--target` defaults to `rust`. Known targets: `rust`, `ts`, `python`.
+- `--target` defaults to `rust`. Built-in targets: `rust`, `ts`, `python`; any
+  other name resolves to an external backend plugin (see `gen.md`).
 - `--module` is the system-under-test import the tests call into: a Rust crate
-  name, a TS import path, or a Python module name (default `temporal`).
+  name, a TS import path, or a Python module name (default `sut`).
 - With no `-o`, output goes to `.hiker-cache/<target>/<default-name>`
   (`generated.rs` / `generated.test.ts` / `test_generated.py`).
 - `gen` refuses to emit from intent that does not `check`.
@@ -71,25 +72,29 @@ argument has a known sort, and you cannot borrow a field it doesn't have.
 ## Worked shape (the canonical example)
 
 ```
-sort MediaItem
-sort TemporalPoint { media: MediaItem, t: Int }
-sort TemporalInterval { media: MediaItem, t0: Int, t1: Int }
+sort Place { lat: Int, lon: Int }
+sort GeoBox { south: Int, north: Int, west: Int, east: Int }
 
-relation temporal_overlap(a: TemporalInterval, b: TemporalInterval)
-relation point_in_interval(p: TemporalPoint, i: TemporalInterval)
+relation overlaps(a: GeoBox, b: GeoBox)
+relation contains(b: GeoBox, p: Place)
 
-law temporal_overlap(a, b) {
-  a.media == b.media
-  a.t0 <= b.t1
-  b.t0 <= a.t1
+law overlaps(a, b) {
+  a.south <= b.north
+  b.south <= a.north
+  a.west <= b.east
+  b.west <= a.east
 }
 
-law point_in_interval(p, i) {
-  p.media == i.media
-  i.t0 <= p.t
-  p.t <= i.t1
+law contains(b, p) {
+  b.south <= p.lat
+  p.lat <= b.north
+  b.west <= p.lon
+  p.lon <= b.east
 }
 ```
+
+The canonical spec lives at `.hiker/geofence.tent`; `examples/geofence` is a
+Rust system-under-test of the same shape.
 
 Implication, for a conditional invariant such as determinism:
 

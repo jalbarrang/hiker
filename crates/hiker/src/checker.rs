@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn real_spec_compiles() {
-        let src = include_str!("../../../.hiker/temporal.tent");
+        let src = include_str!("../../../.hiker/geofence.tent");
         assert!(check_src(src).is_ok());
     }
 
@@ -380,7 +380,7 @@ law fs(f) { }";
 
     #[test]
     fn real_spec_has_no_warnings() {
-        let spec = parse(include_str!("../../../.hiker/temporal.tent")).unwrap();
+        let spec = parse(include_str!("../../../.hiker/geofence.tent")).unwrap();
         assert!(warnings(&spec).is_empty(), "got: {:?}", warnings(&spec));
     }
 

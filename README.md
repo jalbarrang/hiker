@@ -15,9 +15,9 @@ intent) and live in `.hiker/`.
 
 ## Three safety nets
 
-1. **Intent compiles.** Incoherent intent is a *type error*. Write `p.t0` (an
-   interval field) on a point and `hiker check` rejects it — the collapse can't
-   even be stated.
+1. **Intent compiles.** Incoherent intent is a *type error*. Feed a latitude
+   into a longitude bound and `hiker check` rejects it — the collapse can't even
+   be stated.
 2. **Intent is enforced.** Generated property tests (oracle = the law) fail when
    the real code contradicts a law over *random* inputs.
 3. **Intent conforms.** `hiker verify` evaluates the *same* laws over *facts
@@ -30,9 +30,9 @@ intent) and live in `.hiker/`.
 
 | Concept | What it is | Example |
 |---|---|---|
-| **sort** | a kind of entity | `sort TemporalPoint { media: MediaItem, t: Int }` |
-| **relation** | a named, *typed* relationship | `relation point_in_interval(p: TemporalPoint, i: TemporalInterval)` |
-| **law** | the predicate(s) that must hold | `i.t0 <= p.t`, `p.t <= i.t1` |
+| **sort** | a kind of entity | `sort GeoBox { south: Int, north: Int, west: Int, east: Int }` |
+| **relation** | a named, *typed* relationship | `relation contains(b: GeoBox, p: Place)` |
+| **law** | the predicate(s) that must hold | `b.south <= p.lat`, `p.lat <= b.north` |
 | **well-formedness** | when a relation is valid to state | enforced via the relation's parameter sorts |
 
 A law body is comparisons, implicitly AND-ed. A clause may be an implication
@@ -40,7 +40,7 @@ A law body is comparisons, implicitly AND-ed. A clause may be an implication
 invariants like determinism: `a.tag == b.tag => a.status == b.status`.
 
 Full grammar + type rules: [`skills/hiker/reference/grammar.md`](skills/hiker/reference/grammar.md).
-Worked spec: [`.hiker/temporal.tent`](.hiker/temporal.tent).
+Worked spec: [`.hiker/geofence.tent`](.hiker/geofence.tent).
 
 ## Pipeline
 
@@ -54,7 +54,19 @@ Worked spec: [`.hiker/temporal.tent`](.hiker/temporal.tent).
 ```
 
 The front end (lexer/parser/checker) is language-agnostic; only the backend is
-target-specific. Adding a language = adding a `Backend`.
+target-specific. A target hiker doesn't ship is resolved as an **external
+backend plugin**, so a new language is an out-of-tree executable, not a crate
+change:
+
+```sh
+# ships in the box
+hiker gen .hiker/geofence.tent --target rust|ts|python
+
+# any other language: put `hiker-backend-go` on PATH, or `.hiker/backends/go`
+# in the repo. It reads the checked spec as JSON on stdin and writes
+# {"filename", "code"} to stdout.
+hiker gen .hiker/geofence.tent --target go
+```
 
 ## Install
 
@@ -86,14 +98,14 @@ Or build from source: `cargo build --release -p hiker` → `target/release/hiker
 ```yaml
 - uses: jalbarrang/hiker@v0
   with:
-    spec: .hiker/temporal.tent          # runs `hiker check`
+    spec: .hiker/geofence.tent          # runs `hiker check`
 ```
 
 ```yaml
 - uses: jalbarrang/hiker@v0
   with:
-    spec: examples/architecture.tent    # with facts: runs `hiker verify`
-    facts: .hiker-cache/facts.json
+    spec: .hiker/geofence.tent          # with facts: runs `hiker verify`
+    facts: facts.json                   # path to your extractor's output
 ```
 
 Omit `spec` to just install the binary onto `PATH` and run `hiker` yourself
@@ -106,19 +118,21 @@ are supported.
 ## Commands
 
 ```sh
-hiker check  .hiker/temporal.tent                   # does intent compile?
+hiker check  .hiker/geofence.tent                   # does intent compile?
 hiker check  .hiker                                 # dirs recurse for .tent files
 hiker check                                         # no args: reads .hikerconf globs
-hiker gen    .hiker/temporal.tent --target rust     # emit the test bridge
-hiker gen    .hiker/temporal.tent --target ts --module ../../src/temporal
-hiker verify examples/architecture.tent --facts examples/architecture.facts.json
+hiker gen    .hiker/geofence.tent --target rust --module geofence   # emit the test bridge
+hiker gen    .hiker/geofence.tent --target ts --module ../src/geo
+hiker verify .hiker/geofence.tent --facts facts.json   # conformance over extracted facts
 hiker --version
 ```
 
 - `check` accepts files and/or directories (searched recursively for `.tent`).
   With no paths it reads `.hikerconf` from the current directory:
   `{ "files": [".hiker/**/*.tent"] }`.
-- `--target` ∈ `rust | ts | python` (default `rust`).
+- `--target` is a built-in backend (`rust | ts | python`, default `rust`) or an
+  external backend plugin — `.hiker/backends/<target>` or `hiker-backend-<target>`
+  on `PATH`. See [External backends](#external-backends).
 - `--module` sets the system-under-test import (crate / import path / module).
 - `gen` refuses to emit from intent that does not `check`.
 - `verify` evaluates laws over extracted `--facts` (structural conformance); a
@@ -139,28 +153,60 @@ dotted dirs, so the examples wire discovery explicitly:
 | ts | committed shim in `tests/` imports the cache file | `vitest` |
 | python | pass the cache file path to pytest | `pytest` |
 
-## See it catch the bug — in all three languages
+## External backends
 
-Each `examples/temporal*` project reproduces the exact mistake: to reuse the
-interval-overlap code, an agent gives a point a phantom duration `[t, t+5]`,
-turning point-like media into range-like media. The generated property test
-catches it every time while `temporal_overlap` keeps passing.
+Any target that isn't `rust`, `ts`, or `python` is looked up as an executable:
+
+1. `.hiker/backends/<target>` in the current directory (repo-local), then
+2. `hiker-backend-<target>` on `PATH`.
+
+hiker runs it once per `gen`, sends a JSON **request** on stdin, and reads a JSON
+**response** from stdout:
+
+```jsonc
+// stdin  — the checked spec, the target, and `--module`
+{ "version": 1, "target": "go", "module": "geofence",
+  "spec": {
+    "sorts":     [ { "name": "Module", "fields": [ { "name": "layer", "type": { "kind": "int" } } ] } ],
+    "relations": [ { "name": "depends_on", "forbidden": false,
+                     "params": [ { "name": "a", "sort": "Module" }, { "name": "b", "sort": "Module" } ] } ],
+    "laws":      [ { "relation": "depends_on", "args": ["a", "b"],
+                     "clauses": [ { "kind": "compare",
+                                    "lhs": { "kind": "field", "arg": "b", "field": "layer" },
+                                    "op": "<=",
+                                    "rhs": { "kind": "field", "arg": "a", "field": "layer" } } ] } ]
+  }
+}
+
+// stdout — where to write, and what
+{ "filename": "generated_test.go", "code": "package geofence\n..." }
+```
+
+- A non-zero exit fails `gen`; the plugin's stderr is printed verbatim.
+- Anything on stdout that isn't the response envelope is an error.
+- The shape is the ABI (`version: 1`); a plugin may refuse a version it doesn't know.
+
+A new language is therefore an out-of-tree executable — no crate change. Only
+the built-in backends live in `crates/hiker/src/backends/`.
+
+## See it catch the bug
+
+`examples/geofence` reproduces the exact mistake: to reuse the box-overlap
+code, an agent turns a place into a zero-area box — but crosses the axes,
+writing longitude into the latitude slots. The diff looks reasonable and passes
+square-box tests, yet `contains` now answers yes for points plainly outside.
+The generated property test catches it every time while `overlaps` keeps
+passing.
 
 ```sh
-# Rust
-hiker gen .hiker/temporal.tent --target rust -o .hiker-cache/rust/generated.rs
-cargo test -p temporal                     # correct: 2 passed
-cargo test -p temporal --features buggy    # buggy: law_point_in_interval FAILS
-
-# TypeScript
-cd examples/temporal-ts && npm install && npm test   # correct: 2 passed
-npm run test:buggy                                   # buggy: FAILS
-
-# Python
-cd examples/temporal-py && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-make test         # correct: 2 passed
-make test-buggy   # buggy: FAILS
+hiker gen .hiker/geofence.tent --target rust --module geofence
+cargo test -p geofence                    # correct: 2 property tests pass
+cargo test -p geofence --features buggy   # buggy: law_contains FAILS
 ```
+
+The same spec drives the other shipped backends: `--target ts` emits a
+fast-check/vitest test and `--target python` a Hypothesis/pytest test — point
+them at a system-under-test of the same shape and the law is enforced there too.
 
 ## Releases
 
@@ -170,13 +216,13 @@ See [`docs/RELEASING.md`](docs/RELEASING.md).
 ## Layout
 
 ```
-crates/hiker/        the compiler + CLI (lexer, parser, checker, backends)
-.hiker/temporal.tent the worked-example intent spec
-examples/temporal*   systems-under-test (Rust / TS / Python) that the tests run against
-skills/hiker/        the agent skill: how to author and check intent
-scripts/ + install   release-version resolver + channel-aware installer (install.ps1 = Windows)
-action.yml           composite GitHub Action: install hiker + check/verify in CI
-docs/RELEASING.md    the release/channel model
+crates/hiker/         the compiler + CLI (lexer, parser, checker, backends + plugin ABI)
+.hiker/geofence.tent  the worked-example intent spec
+skills/hiker/         the agent skill: how to author and check intent
+examples/geofence/    system-under-test the generated tests run against (Rust)
+scripts/ + install    release-version resolver + channel-aware installer (install.ps1 = Windows)
+action.yml            composite GitHub Action: install hiker + check/verify in CI
+docs/RELEASING.md     the release/channel model
 ```
 
 Status: all three backends working, CI green (fmt → clippy `-D warnings` →

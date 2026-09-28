@@ -8,8 +8,8 @@ classic four-stage pipeline (lexer → parser → checker → backend); each sta
 reads the previous stage's output and nothing earlier. The authoritative list of
 backend targets lives in `crates/hiker/src/backends/mod.rs` (`TARGETS`), not here.
 
-Dependency direction: `crates/hiker` is the tool; `examples/temporal*` are
-systems-under-test that consume generated output — they never feed back into the
+Dependency direction: `crates/hiker` is the tool; `examples/geofence` is a
+system-under-test that consumes generated output — it never feeds back into the
 crate.
 
 ## Stack
@@ -27,9 +27,9 @@ crate.
 
 | Task | Command |
 |---|---|
-| Check intent | `cargo run -p hiker -- check .hiker/temporal.tent` |
-| Generate tests | `cargo run -p hiker -- gen .hiker/temporal.tent --target rust -o .hiker-cache/rust/generated.rs` |
-| Verify conformance | `cargo run -p hiker -- verify examples/architecture.tent --facts examples/architecture.facts.json` |
+| Check intent | `cargo run -p hiker -- check .hiker/geofence.tent` |
+| Generate tests | `cargo run -p hiker -- gen .hiker/geofence.tent --target rust --module geofence -o .hiker-cache/rust/generated.rs` |
+| Verify conformance | `cargo run -p hiker -- verify <spec.tent> --facts <facts.json>` |
 | Unit tests | `cargo test -p hiker` |
 | Lint (must be clean) | `cargo clippy --all-targets -- -D warnings` (gen the rust bridge first) |
 | Format check | `cargo fmt --check` |
@@ -62,9 +62,14 @@ crate.
 - **Spec↔code correspondence is by name convention** (documented in each
   backend). The generated tests call functions/structs that must match the
   `.tent` names; a mismatch fails at the target compiler, not in `check`.
-- **Adding a language = adding a `Backend`.** Implement the trait in
-  `backends/`, register it in `for_target` + `TARGETS` (`backends/mod.rs`). That
-  file owns the target list.
+- **Adding a language = adding a `Backend` — or, out-of-tree, a plugin.**
+  In-tree: implement the trait in `backends/`, register it in `for_target` +
+  `TARGETS` (`backends/mod.rs`, the owner of the target list). Out-of-tree: no
+  crate change — `backends::resolve` falls back to `backends/plugin.rs`, which
+  runs `.hiker/backends/<target>` or `hiker-backend-<target>` on `PATH`. The
+  plugin wire format (`plugin.rs` `Wire*` + `PROTOCOL_VERSION`) **is the ABI**:
+  it's deliberately not the `ast` serialization, and `wire_shape_is_stable` pins
+  it. Built-in names always win, so `rust`/`ts`/`python` never hit a plugin.
 - **Release channel = git branch.** `stable` → semver, `beta` → prerelease. The
   version is computed by `scripts/release-version.sh` and **stamped into
   `crates/hiker/Cargo.toml` by CI at build time** — do not hand-bump it. Every
@@ -86,13 +91,12 @@ crates/hiker/src/
   eval.rs                     runtime law interpreter (verify's truth oracle)
   facts.rs                    JSON fact model + loader + type-check vs spec
   verify.rs                   conformance: eval laws over facts; forbidden negatives
-  backends/mod.rs             Backend trait, for_target(), TARGETS (owner)
+  backends/mod.rs             Backend trait, for_target(), TARGETS, resolve() (owner)
+  backends/plugin.rs          external-backend lookup + JSON wire ABI (plugin contract)
   backends/{rust,typescript,python}.rs   codegen per target
   main.rs                     CLI: check / gen / verify / --version
-.hiker/temporal.tent          canonical worked-example spec
-examples/temporal*/           systems-under-test (rust / ts / python)
-examples/architecture.{tent,facts.json}   verify worked example (dependency direction)
-examples/extractors/          tiny fact extractors (deps-to-facts.mjs, grep-to-facts.sh)
+.hiker/geofence.tent          canonical worked-example spec
+examples/geofence/            system-under-test the generated Rust tests run against
 skills/hiker/                 agent skill (SKILL.md + reference/)
 scripts/release-version.sh    channel + version resolver
 install                       channel-aware installer (repo slug: jalbarrang/hiker)

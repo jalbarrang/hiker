@@ -12,6 +12,8 @@ hiker gen .hiker/tents/<slug>/<slug>.tent --target rust|ts|python --module <impo
   TS import path, or a Python module name.
 - No `-o` → writes `.hiker-cache/<target>/<default-name>`.
 - `gen` refuses to emit from intent that doesn't `check`.
+- `--target` may also name an **external backend plugin** for a language hiker
+  doesn't ship — see below.
 
 ## Correspondence (by convention)
 
@@ -39,6 +41,21 @@ Add a committed shim once:
 - **Python** — pass the explicit file path to pytest:
   `pytest .hiker-cache/python/test_generated.py`. Add a `conftest.py` that puts
   the SUT dir on `sys.path`.
+
+## External backends (languages hiker doesn't ship)
+
+Any target other than `rust | ts | python` is looked up as an executable:
+`.hiker/backends/<target>` in the repo, or `hiker-backend-<target>` on `PATH`.
+No crate change is needed to target a new language.
+
+The plugin is run once per `gen`. It reads a JSON **request** on stdin —
+`{ "version": 1, "target", "module", "spec" }` — and writes a JSON
+**response** on stdout: `{ "filename": "generated_test.go", "code": "..." }`.
+A non-zero exit fails `gen` and prints the plugin's stderr. The full wire shape
+(the ABI) is in `crates/hiker/src/backends/plugin.rs` and the README.
+
+When wiring a new language, prefer shipping the plugin as a committed (or
+installed) executable and pointing `--target` at it — don't fork hiker.
 
 ## Gen-first
 

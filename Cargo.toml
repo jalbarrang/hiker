@@ -2,7 +2,7 @@
 resolver = "2"
 members = [
     "crates/hiker",
-    "examples/temporal",
+    "examples/geofence",
 ]
 
 # ============================================================================

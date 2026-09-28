@@ -25,12 +25,17 @@ law ──verify─→ extracted facts → conformance    (structural)
 ## hiker never extracts — you do
 
 hiker is language-agnostic; it consumes `facts.json`, it does not read TS/Rust/
-Python. Extraction lives in the consuming repo: `madge --json`,
-`dependency-cruiser`, `cargo-modules`, or a grep. See
-[`examples/extractors/`](../../../examples/extractors/) for two tiny ones:
+Python. Extraction lives in the consuming repo, using whatever already knows
+your code: `madge --json`, `dependency-cruiser`, `cargo-modules`, or a grep.
+Two shapes, both just "emit JSON":
 
-- `deps-to-facts.mjs` — import graph → `depends_on` edges with a `layer` per path.
-- `grep-to-facts.sh` — banned import under `routers/` → tuples for a `forbidden relation`.
+- **import graph → `depends_on` edges** (give each module a `layer` field too),
+  e.g. walk the files, read each import, and write one tuple per edge;
+- **banned import → a `forbidden relation`'s tuples**, e.g.
+  `grep -rl 'from "fs"' src/routers/` — each hit becomes a tuple.
+
+Neither has to live in this repo or be written in any particular language:
+hiker only ever reads the JSON you hand it.
 
 ## Fact format (JSON)
 
@@ -85,22 +90,45 @@ sort File
 forbidden relation fs_import_under_routers(f: File)
 ```
 
-Pair it with `grep-to-facts.sh`: a clean tree emits zero tuples → exit 0; one
-banned import → a violation → exit 1.
+Pair it with a grep extractor (above): a clean tree emits zero tuples → exit
+0; one banned import → a violation → exit 1.
 
 ## Worked example
 
-```sh
-hiker verify examples/architecture.tent --facts examples/architecture.facts.json
-# OK: 0 violations across 1 laws
+A single-sort spec with a dependency-direction law:
 
-# Add an outward edge (core → cli) to the facts and re-run → one violation,
-# exit 1: depends_on (line 12): core, cli — law violated by these facts
+```
+sort Module { layer: Int }
+relation depends_on(a: Module, b: Module)
+law depends_on(a, b) { b.layer <= a.layer }
 ```
 
-The committed [`examples/architecture.tent`](../../../examples/architecture.tent)
-+ [`architecture.facts.json`](../../../examples/architecture.facts.json) are the
-canonical conformant fixture (apps=2 → packages=1 → core=0, edges all inward).
+Facts extracted from a tree whose edges all point inward:
+
+```json
+{
+  "instances": {
+    "Module": [
+      { "id": "core", "fields": { "layer": 0 } },
+      { "id": "cli",  "fields": { "layer": 2 } }
+    ]
+  },
+  "tuples": { "depends_on": [ ["cli", "core"] ] }
+}
+```
+
+```sh
+hiker verify arch.tent --facts arch.facts.json
+# OK: 0 violations across 1 laws
+```
+
+Add one outward edge (`["core", "cli"]`) to `depends_on` and re-run → one
+violation, exit 1:
+
+```
+verify FAILED: 1 violation(s):
+  depends_on (line 3): core, cli — law violated by these facts
+```
 
 ## Verify the loop
 

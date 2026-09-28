@@ -173,18 +173,20 @@ mod tests {
 
     #[test]
     fn generates_expected_pieces_for_real_spec() {
-        let src = include_str!("../../../../.hiker/temporal.tent");
-        let code = generate(src, "temporal");
+        let src = include_str!("../../../../.hiker/geofence.tent");
+        let code = generate(src, "geofence");
 
         assert!(code.contains("import fc from \"fast-check\";"));
-        assert!(code.contains("import * as sut from \"temporal\";"));
-        assert!(code.contains("test(\"law_point_in_interval\""));
+        assert!(code.contains("import * as sut from \"geofence\";"));
+        assert!(code.contains("test(\"law_contains\""));
         // object construction with the spec's field names
-        assert!(code.contains("const p = { media: p_media, t: p_t };"));
-        // oracle uses === for equality and reflects point-in-interval
-        assert!(code.contains("(p.media === i.media) && (i.t0 <= p.t) && (p.t <= i.t1)"));
+        assert!(code.contains("const p = { lat: p_lat, lon: p_lon };"));
+        // oracle uses === for equality and pins each coordinate to its own axis
+        assert!(code.contains(
+            "(b.south <= p.lat) && (p.lat <= b.north) && (b.west <= p.lon) && (p.lon <= b.east)"
+        ));
         // calls the impl through the sut namespace, by value
-        assert!(code.contains("sut.point_in_interval(p, i)"));
+        assert!(code.contains("sut.contains(b, p)"));
         assert!(code.contains("return actual === oracle;"));
     }
 }

@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn lexes_the_real_spec_without_error() {
-        let src = include_str!("../../../.hiker/temporal.tent");
+        let src = include_str!("../../../.hiker/geofence.tent");
         assert!(tokenize(src).is_ok());
     }
 

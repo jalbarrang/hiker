@@ -175,18 +175,20 @@ mod tests {
 
     #[test]
     fn generates_expected_pieces_for_real_spec() {
-        let src = include_str!("../../../../.hiker/temporal.tent");
-        let code = generate(src, "temporal");
+        let src = include_str!("../../../../.hiker/geofence.tent");
+        let code = generate(src, "geofence");
 
         assert!(code.contains("from hypothesis import given, strategies as st"));
-        assert!(code.contains("import temporal as sut"));
-        assert!(code.contains("def test_law_point_in_interval("));
+        assert!(code.contains("import geofence as sut"));
+        assert!(code.contains("def test_law_contains("));
         // class construction with keyword args matching the spec's fields
-        assert!(code.contains("p = sut.TemporalPoint(media=p_media, t=p_t)"));
-        // oracle uses `and` and reflects point-in-interval
-        assert!(code.contains("(p.media == i.media) and (i.t0 <= p.t) and (p.t <= i.t1)"));
+        assert!(code.contains("p = sut.Place(lat=p_lat, lon=p_lon)"));
+        // oracle uses `and` and pins each coordinate to its own axis
+        assert!(code.contains(
+            "(b.south <= p.lat) and (p.lat <= b.north) and (b.west <= p.lon) and (p.lon <= b.east)"
+        ));
         // calls the impl through the sut module
-        assert!(code.contains("sut.point_in_interval(p, i)"));
+        assert!(code.contains("sut.contains(b, p)"));
         assert!(code.contains("assert actual == oracle"));
     }
 }

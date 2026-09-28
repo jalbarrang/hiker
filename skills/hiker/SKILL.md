@@ -41,7 +41,8 @@ Do these before proceeding:
 - **`create`** — capture an initiative / plan / domain's intent into a new
   `.tent` and wire a check script. → `reference/create.md`
 - **`gen`** — emit property tests from a spec and wire them into the project's
-  test runner (rust/ts/python). → `reference/gen.md`
+  test runner (rust/ts/python, or an external backend plugin for other
+  languages). → `reference/gen.md`
 - **`verify`** — enforce a spec's laws over facts extracted from a real codebase
   (structural conformance: dependency direction, forbidden imports). →
   `reference/verify.md`
