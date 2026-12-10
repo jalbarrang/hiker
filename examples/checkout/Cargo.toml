@@ -1,0 +1,13 @@
+[package]
+name = "checkout"
+version = "0.1.0"
+edition = "2021"
+description = "System-under-test for hiker's state-machine example."
+
+[features]
+# Enable the deliberately wrong implementation (ships before payment) to watch
+# the generated transition-table test catch it.
+buggy = []
+
+[lints]
+workspace = true

@@ -12,6 +12,14 @@
 //!   4. calls the implementation of the same name,
 //!   5. asserts implementation == oracle.
 //!
+//! Two spec constructs are structural, so they get no law test:
+//!   - a **derived** relation (`relation reaches(a: M, b: M) = imports+`) has
+//!     no facts and no implementation; `verify` computes its closure. A law on
+//!     it is skipped (see `is_derived`).
+//!   - a **machine** is an explicit transition table, so each backend emits an
+//!     exhaustive test pinning `<machine>_can_transition(from, to)` to all
+//!     `states x states` pairs plus an undeclared state in either position.
+//!
 //! A language hiker doesn't ship doesn't need a crate change: `resolve` falls
 //! back to an external **plugin** (see `plugin.rs`). Built-in targets win, so
 //! `rust`/`ts`/`python` always mean the in-tree backends.
@@ -49,6 +57,20 @@ pub fn for_target(target: &str) -> Option<Box<dyn Backend>> {
         _ => None,
     }
 }
+
+/// Whether `relation` is derived (`= base+`), and so structural: `verify`
+/// computes its closure and no implementation exists to call. Backends skip any
+/// law on such a relation — emitting one would look for a function that cannot
+/// exist.
+pub(crate) fn is_derived(spec: &Spec, relation: &str) -> bool {
+    spec.relations
+        .iter()
+        .any(|r| r.name == relation && r.closure_of.is_some())
+}
+
+/// The state every machine test must see rejected: it is declared nowhere, so
+/// an implementation that accepts it carries hidden state the spec cannot see.
+pub(crate) const UNDECLARED_STATE: &str = "__hiker_undeclared__";
 
 /// The list of built-in target names (for help text and validation). Targets
 /// outside this list are resolved as external plugins by `resolve`.

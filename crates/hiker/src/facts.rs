@@ -9,8 +9,9 @@
 //!
 //! ```json
 //! {
-//!   "instances": { "Module": [ { "id": "core", "fields": { "layer": 0 } } ] },
-//!   "tuples":    { "depends_on": [ ["cli", "core"] ] }
+//!   "instances":   { "Module": [ { "id": "core", "fields": { "layer": 0 } } ] },
+//!   "tuples":      { "depends_on": [ ["cli", "core"] ] },
+//!   "transitions": { "order": [ { "from": "paid", "to": "shipped", "at": "src/pay.ts:12" } ] }
 //! }
 //! ```
 
@@ -21,7 +22,8 @@ use serde::Deserialize;
 use crate::ast::*;
 use crate::eval::Instance;
 
-/// A parsed `facts.json`: instance populations per sort, and relation tuples.
+/// A parsed `facts.json`: instance populations per sort, relation tuples, and the
+/// state moves extracted from code.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Facts {
     /// `instances[Sort]` — one object per real entity of that sort.
@@ -30,6 +32,20 @@ pub struct Facts {
     /// params. Optional: a spec may declare relations with no extracted edges.
     #[serde(default)]
     pub tuples: HashMap<String, Vec<Vec<String>>>,
+    /// `transitions[Machine]` — each state move real code performs. Optional: a
+    /// repo with no extraction for a machine simply omits it.
+    #[serde(default)]
+    pub transitions: HashMap<String, Vec<FactTransition>>,
+}
+
+/// One state move extracted from code: `from -> to`, plus where it happens.
+/// `at` is a source location such as `src/pay.ts:12`, when the extractor knows it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FactTransition {
+    pub from: String,
+    pub to: String,
+    #[serde(default)]
+    pub at: Option<String>,
 }
 
 /// One real entity: a stable id plus the integer field values laws read. Fields
@@ -67,7 +83,12 @@ pub fn load(path: &str) -> Result<Facts, String> {
 /// 2. each instance supplies every `Int` field its sort declares (extra fields
 ///    are ignored for v0);
 /// 3. each tuple's arity equals its relation's param count, and each element is
-///    an id present in the population of the corresponding param's sort.
+///    an id present in the population of the corresponding param's sort;
+/// 4. a derived relation (`= base+`) owns no facts — supply the base's tuples.
+///
+/// `transitions` is deliberately *not* validated against the spec's machines: a
+/// machine name the spec never declares is a finding, not a fact error, and
+/// `verify` reports it as a hidden state machine.
 pub fn check_facts(spec: &Spec, facts: &Facts) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
 
@@ -90,6 +111,18 @@ pub fn check_facts(spec: &Spec, facts: &Facts) -> Result<(), Vec<String>> {
         if !relations.contains_key(rel_name.as_str()) {
             errors.push(format!(
                 "facts: `tuples` names unknown relation `{rel_name}`"
+            ));
+        }
+    }
+    // Rule 4: a derived relation's facts are computed, never supplied.
+    for rel in &spec.relations {
+        let Some(base) = &rel.closure_of else {
+            continue;
+        };
+        if facts.tuples.contains_key(&rel.name) {
+            errors.push(format!(
+                "facts: `{}` is derived from `{base}+` \u{2014} supply `{base}` tuples, not `{}`",
+                rel.name, rel.name
             ));
         }
     }
@@ -212,6 +245,40 @@ relation depends_on(a: Module, b: Module)";
             errs.iter().any(|e| e.contains("missing Int field `layer`")),
             "got: {errs:?}"
         );
+    }
+
+    #[test]
+    fn tuples_for_a_derived_relation_are_rejected() {
+        let spec = parse(
+            "\
+sort M
+acyclic relation imports(a: M, b: M)
+relation reaches(a: M, b: M) = imports+",
+        )
+        .unwrap();
+        let f = facts(
+            r#"{ "instances": { "M": [ { "id": "a" }, { "id": "b" } ] },
+                 "tuples": { "reaches": [ ["a", "b"] ] } }"#,
+        );
+        let errs = check_facts(&spec, &f).unwrap_err();
+        assert_eq!(errs.len(), 1, "got: {errs:?}");
+        assert_eq!(
+            errs[0],
+            "facts: `reaches` is derived from `imports+` \u{2014} supply `imports` tuples, not `reaches`"
+        );
+    }
+
+    #[test]
+    fn transitions_of_an_undeclared_machine_pass_the_type_check() {
+        // A machine the spec never declares is verify's finding, not a fact error.
+        let spec = parse("sort M\nrelation depends_on(a: M, b: M)").unwrap();
+        let f = facts(
+            r#"{ "instances": {},
+                 "transitions": { "refund": [ { "from": "requested", "to": "settled" } ] } }"#,
+        );
+        assert_eq!(check_facts(&spec, &f), Ok(()));
+        assert_eq!(f.transitions["refund"][0].from, "requested");
+        assert_eq!(f.transitions["refund"][0].at, None);
     }
 
     #[test]

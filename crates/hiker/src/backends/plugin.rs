@@ -11,7 +11,7 @@
 //! is surfaced verbatim when the plugin exits non-zero.
 //!
 //! ```text
-//! stdin : { "version": 1, "target": "go", "module": "geofence", "spec": { ... } }
+//! stdin : { "version": 2, "target": "go", "module": "geofence", "spec": { ... } }
 //! stdout: { "filename": "generated.go", "code": "package geofence\n..." }
 //! ```
 //!
@@ -20,6 +20,18 @@
 //! It is deliberately *not* the internal `ast` serialization — plugins get a
 //! clean, documented document, and an AST refactor doesn't silently move the
 //! contract under them.
+//!
+//! # Version history
+//!
+//! **v2** — `spec.machines` (state machines with their transitions and
+//! `require` orderings), and the two new relation flags `acyclic` (the base
+//! facts must form no cycle) and `closure_of` (`null`, or the base relation
+//! this one is the transitive closure of). One consequence a plugin **must**
+//! honour: a law whose relation has a non-null `closure_of` is *derived* —
+//! there are no facts of its own and no implementation to call, so skip it
+//! rather than emitting a test against a function that cannot exist.
+//!
+//! **v1** — sorts, relations, laws.
 
 use std::ffi::OsStr;
 use std::io::Write;
@@ -28,13 +40,16 @@ use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ast::{Clause, CmpOp, Expr, Law, Pred, Spec, Ty};
+use crate::ast::{Clause, CmpOp, Expr, Law, Machine, Pred, Spec, Ty};
 
 use super::{EmitOptions, Generated};
 
 /// Version of the request/response shape. A plugin may refuse one it doesn't
 /// know; hiker refuses nothing — the field exists so plugins can evolve.
-pub const PROTOCOL_VERSION: u32 = 1;
+///
+/// 2 added `spec.machines` and the relation flags `acyclic` / `closure_of`
+/// (see the module docs).
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// The system-under-test-agnostic way to find an external backend for `target`.
 /// Returns `None` when no executable matches (or the name isn't a bare name).
@@ -212,6 +227,7 @@ struct SpecWire<'a> {
     sorts: Vec<SortWire<'a>>,
     relations: Vec<RelationWire<'a>>,
     laws: Vec<LawWire<'a>>,
+    machines: Vec<MachineWire<'a>>,
 }
 
 #[derive(Serialize)]
@@ -239,6 +255,9 @@ enum TyWire<'a> {
 struct RelationWire<'a> {
     name: &'a str,
     forbidden: bool,
+    acyclic: bool,
+    /// `null` for a base relation; the base's name for a derived (`= base+`) one.
+    closure_of: Option<&'a str>,
     params: Vec<ParamWire<'a>>,
 }
 
@@ -246,6 +265,30 @@ struct RelationWire<'a> {
 struct ParamWire<'a> {
     name: &'a str,
     sort: &'a str,
+}
+
+#[derive(Serialize)]
+struct MachineWire<'a> {
+    name: &'a str,
+    states: &'a [String],
+    /// `null` when the spec declared no `initial` (a check error, but wire data
+    /// must still round-trip).
+    initial: Option<&'a str>,
+    terminal: &'a [String],
+    transitions: Vec<TransitionWire<'a>>,
+    requires: Vec<RequireWire<'a>>,
+}
+
+#[derive(Serialize)]
+struct TransitionWire<'a> {
+    from: &'a str,
+    to: &'a str,
+}
+
+#[derive(Serialize)]
+struct RequireWire<'a> {
+    first: &'a str,
+    then: &'a str,
 }
 
 #[derive(Serialize)]
@@ -311,6 +354,8 @@ impl<'a> From<&'a Spec> for SpecWire<'a> {
                 .map(|r| RelationWire {
                     name: &r.name,
                     forbidden: r.forbidden,
+                    acyclic: r.acyclic,
+                    closure_of: r.closure_of.as_deref(),
                     params: r
                         .params
                         .iter()
@@ -322,6 +367,34 @@ impl<'a> From<&'a Spec> for SpecWire<'a> {
                 })
                 .collect(),
             laws: spec.laws.iter().map(LawWire::from).collect(),
+            machines: spec.machines.iter().map(MachineWire::from).collect(),
+        }
+    }
+}
+
+impl<'a> From<&'a Machine> for MachineWire<'a> {
+    fn from(machine: &'a Machine) -> Self {
+        MachineWire {
+            name: &machine.name,
+            states: &machine.states,
+            initial: machine.initial.as_deref(),
+            terminal: &machine.terminal,
+            transitions: machine
+                .transitions
+                .iter()
+                .map(|t| TransitionWire {
+                    from: &t.from,
+                    to: &t.to,
+                })
+                .collect(),
+            requires: machine
+                .requires
+                .iter()
+                .map(|r| RequireWire {
+                    first: &r.first,
+                    then: &r.then,
+                })
+                .collect(),
         }
     }
 }
@@ -386,26 +459,40 @@ mod tests {
     use crate::parser;
 
     /// A spec exercising every wire shape: typed + int fields, a forbidden
-    /// relation, a comparison clause, and an implication with an int literal.
+    /// relation, an acyclic one, a derived (`= base+`) one, a comparison
+    /// clause, an implication with an int literal, and a machine.
     const SPEC: &str = "\
 sort Team
 sort Module { layer: Int, owner: Team }
 forbidden relation imports_banned(a: Module, b: Module)
 relation depends_on(a: Module, b: Module)
+acyclic relation imports(a: Module, b: Module)
+relation reaches(a: Module, b: Module) = imports+
 law depends_on(a, b) { b.layer <= a.layer }
 law depends_on(a, b) { a.owner == b.owner => b.layer <= 0 }
+machine order {
+  states pending, shipped, cancelled
+  initial pending
+  terminal shipped, cancelled
+  pending -> shipped, cancelled
+  require pending before shipped
+}
 ";
 
     fn spec() -> Spec {
         parser::parse(SPEC).unwrap()
     }
 
+    /// Only the unix-only tests below use these; gating keeps the test build
+    /// warning-free on Windows.
+    #[cfg(unix)]
     fn opts() -> EmitOptions {
         EmitOptions {
             module: "geofence".to_string(),
         }
     }
 
+    #[cfg(unix)]
     fn tmp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("hiker_plugin_{}_{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -437,6 +524,16 @@ law depends_on(a, b) { a.owner == b.owner => b.layer <= 0 }
         assert_eq!(json["relations"][0]["params"][0]["name"], "a");
         assert_eq!(json["relations"][0]["params"][0]["sort"], "Module");
 
+        // v2 relation flags: a plain base relation is neither acyclic nor derived
+        assert_eq!(json["relations"][0]["acyclic"], false);
+        assert_eq!(json["relations"][0]["closure_of"], serde_json::Value::Null);
+        assert_eq!(json["relations"][2]["name"], "imports");
+        assert_eq!(json["relations"][2]["acyclic"], true);
+        assert_eq!(json["relations"][2]["closure_of"], serde_json::Value::Null);
+        // a derived relation points at its base
+        assert_eq!(json["relations"][3]["name"], "reaches");
+        assert_eq!(json["relations"][3]["closure_of"], "imports");
+
         let law = &json["laws"][0];
         assert_eq!(law["relation"], "depends_on");
         assert_eq!(law["args"], serde_json::json!(["a", "b"]));
@@ -465,6 +562,25 @@ law depends_on(a, b) { a.owner == b.owner => b.layer <= 0 }
         assert_eq!(consequent["lhs"]["field"], "layer");
         assert_eq!(consequent["rhs"]["kind"], "int");
         assert_eq!(consequent["rhs"]["value"], 0);
+
+        // v2: machines, with their table and orderings
+        let machine = &json["machines"][0];
+        assert_eq!(machine["name"], "order");
+        assert_eq!(
+            machine["states"],
+            serde_json::json!(["pending", "shipped", "cancelled"])
+        );
+        assert_eq!(machine["initial"], "pending");
+        assert_eq!(
+            machine["terminal"],
+            serde_json::json!(["shipped", "cancelled"])
+        );
+        assert_eq!(machine["transitions"].as_array().unwrap().len(), 2);
+        assert_eq!(machine["transitions"][0]["from"], "pending");
+        assert_eq!(machine["transitions"][0]["to"], "shipped");
+        assert_eq!(machine["transitions"][1]["to"], "cancelled");
+        assert_eq!(machine["requires"][0]["first"], "pending");
+        assert_eq!(machine["requires"][0]["then"], "shipped");
     }
 
     #[test]
@@ -525,9 +641,11 @@ law depends_on(a, b) { a.owner == b.owner => b.layer <= 0 }
         let sent: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&received).unwrap()).unwrap();
         assert_eq!(sent["version"], PROTOCOL_VERSION);
+        assert_eq!(sent["version"], 2);
         assert_eq!(sent["target"], "go");
         assert_eq!(sent["module"], "geofence");
         assert_eq!(sent["spec"]["relations"][1]["name"], "depends_on");
+        assert_eq!(sent["spec"]["machines"][0]["name"], "order");
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

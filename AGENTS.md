@@ -30,8 +30,9 @@ crate.
 | Check intent | `cargo run -p hiker -- check .hiker/geofence.tent` |
 | Generate tests | `cargo run -p hiker -- gen .hiker/geofence.tent --target rust --module geofence -o .hiker-cache/rust/generated.rs` |
 | Verify conformance | `cargo run -p hiker -- verify <spec.tent> --facts <facts.json>` |
+| hiker verifies hiker | `python3 scripts/extract_hiker_facts.py > .hiker-cache/hiker-facts.json && cargo run -p hiker -- verify .hiker/hiker.tent --facts .hiker-cache/hiker-facts.json` |
 | Unit tests | `cargo test -p hiker` |
-| Lint (must be clean) | `cargo clippy --all-targets -- -D warnings` (gen the rust bridge first) |
+| Lint (must be clean) | `cargo clippy --all-targets -- -D warnings` (gen both rust bridges first: geofence + `checkout.tent -o .hiker-cache/rust/checkout.rs`, see ci.yml) |
 | Format check | `cargo fmt --check` |
 | Resolve a release version | `scripts/release-version.sh --channel stable --bump minor` |
 | Cut a release | push to `stable` / `beta`, or run the `release` workflow |
@@ -79,6 +80,15 @@ crate.
   and force-move the major tag (`v0`, `v1`, …) that pins the composite GitHub
   Action (`action.yml` at the repo root — it bundles `install`/`install.ps1`,
   so those scripts' flags are part of the action's contract).
+- **hiker's own architecture is a spec.** `.hiker/hiker.tent` pins import
+  direction (`layer`), no cycles, the front end never reaching target/fact code
+  (`front`), and the CLI pipeline flow (no command acts on unchecked intent).
+  Adding a module means adding it to `LAYERS` in `scripts/extract_hiker_facts.py`
+  (the script fails loudly otherwise). CI's `self-verify` job enforces it.
+- **Machines are flows.** `machine` (ast `Machine`) is checked in `checker.rs`
+  (reachability, dead ends, `require` with a witness path), emitted as a
+  transition-table test by every backend (`<name>_can_transition`), and
+  conformance-checked by `verify` over `transitions` facts.
 - **Renames keep `.tent`.** The extension is independent of the binary name; the
   pun (you *pitch a tent*) is deliberate. Don't rename it.
 
@@ -96,7 +106,11 @@ crates/hiker/src/
   backends/{rust,typescript,python}.rs   codegen per target
   main.rs                     CLI: check / gen / verify / --version
 .hiker/geofence.tent          canonical worked-example spec
+.hiker/checkout.tent          state-machine example (order lifecycle)
+.hiker/hiker.tent             hiker's own architecture + pipeline flow
 examples/geofence/            system-under-test the generated Rust tests run against
+examples/checkout/            SUT for checkout.tent's transition-table test
+scripts/extract_hiker_facts.py  extractor: hiker source → facts for hiker.tent
 skills/hiker/                 agent skill (SKILL.md + reference/)
 scripts/release-version.sh    channel + version resolver
 install                       channel-aware installer (repo slug: jalbarrang/hiker)

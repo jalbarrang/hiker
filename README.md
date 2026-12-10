@@ -39,8 +39,40 @@ A law body is comparisons, implicitly AND-ed. A clause may be an implication
 `a => b` (lowers to `!a || b` in every backend) — useful for conditional
 invariants like determinism: `a.tag == b.tag => a.status == b.status`.
 
+### Graphs and flows
+
+Architecture rules often only hold across **chains**, and many bugs live in
+**hidden state machines**: a `status` field every handler assigns, which an
+agent can "fix" by adding a shortcut nobody reviews.
+
+```
+acyclic relation imports(a: Module, b: Module)    // verify reports any cycle
+relation reaches(a: Module, b: Module) = imports+ // laws over indirect chains
+
+machine order_status {
+  states cart, placed, paid, shipped, cancelled
+  initial cart
+  terminal shipped, cancelled
+  cart -> placed
+  placed -> paid, cancelled
+  paid -> shipped
+  require paid before shipped   // check prints the path that skips it
+}
+```
+
+`check` proves the machine is coherent (reachable, no dead ends, `require`
+holds on every path). `gen` pins `order_status_can_transition(from, to)` to
+the table. `verify` flags code transitions the table lacks, states it doesn't
+list, and state machines the spec never declares. `check` also warns about a
+`status`/`state`/`phase` field with no machine.
+
+hiker checks itself this way: [`.hiker/hiker.tent`](.hiker/hiker.tent) pins its
+own import direction and CLI pipeline flow, over facts from
+[`scripts/extract_hiker_facts.py`](scripts/extract_hiker_facts.py).
+
 Full grammar + type rules: [`skills/hiker/reference/grammar.md`](skills/hiker/reference/grammar.md).
-Worked spec: [`.hiker/geofence.tent`](.hiker/geofence.tent).
+Worked specs: [`.hiker/geofence.tent`](.hiker/geofence.tent),
+[`.hiker/checkout.tent`](.hiker/checkout.tent).
 
 ## Pipeline
 

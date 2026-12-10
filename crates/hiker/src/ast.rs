@@ -5,14 +5,16 @@
 //! this tree. Every later stage (checker, codegen) reads *this*, never the raw
 //! text or tokens.
 //!
-//! A whole spec is three lists: the sorts, the relations, and the laws.
+//! A whole spec is four lists: the sorts, the relations, the laws, and the
+//! state machines.
 
 /// A complete parsed spec.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Spec {
     pub sorts: Vec<Sort>,
     pub relations: Vec<Relation>,
     pub laws: Vec<Law>,
+    pub machines: Vec<Machine>,
 }
 
 /// `sort MediaItem` or `sort TemporalPoint { media: MediaItem, t: Int }`.
@@ -42,11 +44,21 @@ pub enum Ty {
 /// A `forbidden` relation flips the meaning: it states a structural negative
 /// ("this must never happen"), so any extracted fact for it is a violation and
 /// it may carry no law. See `verify.rs`.
+///
+/// An `acyclic` relation must form no cycle over its facts (e.g. imports).
+///
+/// A **derived** relation (`relation reaches(a: M, b: M) = imports+`) has no
+/// facts of its own: `verify` computes it as the transitive closure of
+/// `closure_of`, so its law holds over every indirect chain too. It is
+/// structural only, so backends never emit a test for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Relation {
     pub name: String,
     pub params: Vec<Param>,
     pub forbidden: bool,
+    pub acyclic: bool,
+    /// `Some(base)` when declared as `= base+`.
+    pub closure_of: Option<String>,
     pub line: usize,
 }
 
@@ -106,4 +118,50 @@ pub enum Expr {
     Int(i64),
     /// A bare argument name, e.g. comparing `a == b` whole-entity.
     Arg(String),
+}
+
+/// `machine order { ... }` — an explicit state machine (or flow).
+///
+/// It surfaces state that code would otherwise mutate ad hoc (a `status`
+/// field). The checker proves it is coherent (every state reachable, no dead
+/// ends, `require` orderings hold); `gen` pins the implementation's transition
+/// function to the table; `verify` flags code transitions the table lacks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Machine {
+    pub name: String,
+    /// Declared states, in order. Every state must be listed here.
+    pub states: Vec<String>,
+    /// The start state. `None` only if the spec omitted it (a check error).
+    pub initial: Option<String>,
+    /// States where a run may stop. They may still have outgoing transitions.
+    pub terminal: Vec<String>,
+    pub transitions: Vec<Transition>,
+    pub requires: Vec<Require>,
+    pub line: usize,
+}
+
+/// `from -> to`: one allowed step.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Transition {
+    pub from: String,
+    pub to: String,
+    pub line: usize,
+}
+
+/// `require first before then`: every path from the initial state to `then`
+/// passes through `first`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Require {
+    pub first: String,
+    pub then: String,
+    pub line: usize,
+}
+
+impl Machine {
+    /// Whether `from -> to` is a declared transition.
+    pub fn allows(&self, from: &str, to: &str) -> bool {
+        self.transitions
+            .iter()
+            .any(|t| t.from == from && t.to == to)
+    }
 }

@@ -6,16 +6,26 @@
 //!
 //! Grammar (v0), informally:
 //!   spec      := item*
-//!   item      := sort | relation | law
+//!   item      := sort | relation | law | machine
 //!   sort      := "sort" Ident ( "{" field ("," field)* "}" )?
 //!   field     := Ident ":" Ident                 // type: "Int" or a sort name
-//!   relation  := "forbidden"? "relation" Ident "(" param ("," param)* ")"
+//!   relation  := ("forbidden" | "acyclic")? "relation" Ident
+//!                "(" param ("," param)* ")" ( "=" Ident "+" )?
 //!   param     := Ident ":" Ident
 //!   law       := "law" Ident "(" Ident ("," Ident)* ")" "{" clause* "}"
 //!   clause    := pred ( "=>" pred )?
 //!   pred      := expr op expr
 //!   expr      := Int | Ident ( "." Ident )?
 //!   op        := "==" | "<=" | "<" | ">=" | ">"
+//!   machine   := "machine" Ident "{" mitem* "}"
+//!   mitem     := "states" names | "initial" Ident | "terminal" names
+//!              | "require" Ident "before" Ident | Ident "->" names
+//!   names     := Ident ("," Ident)*
+//!
+//! `acyclic`, `machine` and the words inside a machine body are *contextual*:
+//! they are plain identifiers everywhere else, so existing specs that use them
+//! as names keep parsing. Inside a machine, a word followed by `->` is always a
+//! state, so a state may even be called `initial`.
 
 use crate::ast::*;
 use crate::lexer::{tokenize, Tok, Token};
@@ -93,13 +103,16 @@ impl Parser {
     // ---- grammar rules ------------------------------------------------------
 
     fn parse_spec(&mut self) -> Result<Spec, String> {
-        let mut spec = Spec {
-            sorts: Vec::new(),
-            relations: Vec::new(),
-            laws: Vec::new(),
-        };
+        let mut spec = Spec::default();
         while let Some(tok) = self.peek() {
             match tok {
+                Tok::Ident(word) if word == "acyclic" => {
+                    self.bump(); // consume `acyclic`; `relation` must follow
+                    let mut relation = self.parse_relation(false)?;
+                    relation.acyclic = true;
+                    spec.relations.push(relation);
+                }
+                Tok::Ident(word) if word == "machine" => spec.machines.push(self.parse_machine()?),
                 Tok::Sort => spec.sorts.push(self.parse_sort()?),
                 Tok::Relation => spec.relations.push(self.parse_relation(false)?),
                 Tok::Forbidden => {
@@ -109,7 +122,7 @@ impl Parser {
                 Tok::Law => spec.laws.push(self.parse_law()?),
                 other => {
                     return Err(format!(
-                        "line {}: expected `sort`, `relation`, `forbidden`, or `law`, found {:?}",
+                        "line {}: expected `sort`, `relation`, `forbidden`, `acyclic`, `law`, or `machine`, found {:?}",
                         self.line(),
                         other
                     ))
@@ -172,12 +185,105 @@ impl Parser {
             }
         }
         self.expect(Tok::RParen)?;
+        // Optional derived definition: `= base+` (transitive closure of `base`).
+        let closure_of = if self.peek() == Some(&Tok::Assign) {
+            self.bump();
+            let base = self.expect_ident()?;
+            self.expect(Tok::Plus)?;
+            Some(base)
+        } else {
+            None
+        };
         Ok(Relation {
             name,
             params,
             forbidden,
+            acyclic: false,
+            closure_of,
             line,
         })
+    }
+
+    /// `machine name { ... }`. Items may appear in any order; coherence (an
+    /// initial state exists, names resolve, ...) is the checker's job.
+    fn parse_machine(&mut self) -> Result<Machine, String> {
+        let line = self.line();
+        self.bump(); // the contextual `machine` word
+        let name = self.expect_ident()?;
+        self.expect(Tok::LBrace)?;
+        let mut machine = Machine {
+            name,
+            states: Vec::new(),
+            initial: None,
+            terminal: Vec::new(),
+            transitions: Vec::new(),
+            requires: Vec::new(),
+            line,
+        };
+        while self.peek() != Some(&Tok::RBrace) {
+            let item_line = self.line();
+            let word = self.expect_ident()?;
+            // A word followed by `->` is a state, whatever it is spelled.
+            if self.peek() == Some(&Tok::Arrow) {
+                self.bump();
+                for to in self.parse_names()? {
+                    machine.transitions.push(Transition {
+                        from: word.clone(),
+                        to,
+                        line: item_line,
+                    });
+                }
+                continue;
+            }
+            match word.as_str() {
+                "states" => machine.states.extend(self.parse_names()?),
+                "terminal" => machine.terminal.extend(self.parse_names()?),
+                "initial" => {
+                    if machine.initial.is_some() {
+                        return Err(format!(
+                            "line {item_line}: machine `{}` declares `initial` twice",
+                            machine.name
+                        ));
+                    }
+                    machine.initial = Some(self.expect_ident()?);
+                }
+                "require" => {
+                    let first = self.expect_ident()?;
+                    match self.bump().map(|t| t.tok) {
+                        Some(Tok::Ident(w)) if w == "before" => {}
+                        other => {
+                            return Err(format!(
+                                "line {item_line}: expected `before` in `require`, found {other:?}"
+                            ))
+                        }
+                    }
+                    let then = self.expect_ident()?;
+                    machine.requires.push(Require {
+                        first,
+                        then,
+                        line: item_line,
+                    });
+                }
+                other => {
+                    return Err(format!(
+                        "line {item_line}: expected `states`, `initial`, `terminal`, `require`, or `state -> state` in machine `{}`, found `{other}`",
+                        machine.name
+                    ))
+                }
+            }
+        }
+        self.expect(Tok::RBrace)?;
+        Ok(machine)
+    }
+
+    /// One or more comma-separated names.
+    fn parse_names(&mut self) -> Result<Vec<String>, String> {
+        let mut names = vec![self.expect_ident()?];
+        while self.peek() == Some(&Tok::Comma) {
+            self.bump();
+            names.push(self.expect_ident()?);
+        }
+        Ok(names)
     }
 
     fn parse_law(&mut self) -> Result<Law, String> {
@@ -359,6 +465,81 @@ law det(a, b) {
         // A plain relation is not forbidden.
         let plain = parse("sort P\nrelation r(a: P)").unwrap();
         assert!(!plain.relations[0].forbidden);
+    }
+
+    #[test]
+    fn parses_acyclic_and_derived_relations() {
+        let src = "\
+sort M
+acyclic relation imports(a: M, b: M)
+relation reaches(a: M, b: M) = imports+";
+        let spec = parse(src).unwrap();
+        assert!(spec.relations[0].acyclic);
+        assert_eq!(spec.relations[0].closure_of, None);
+        assert!(!spec.relations[1].acyclic);
+        assert_eq!(spec.relations[1].closure_of.as_deref(), Some("imports"));
+    }
+
+    #[test]
+    fn derived_relation_needs_the_plus() {
+        let err = parse("sort M\nrelation r(a: M, b: M) = imports").unwrap_err();
+        assert!(err.contains("Plus"), "got: {err}");
+    }
+
+    #[test]
+    fn parses_a_machine() {
+        let src = "\
+machine order {
+  states pending, paid, shipped, cancelled
+  initial pending
+  terminal shipped, cancelled
+  pending -> paid, cancelled
+  paid -> shipped
+  require paid before shipped
+}";
+        let spec = parse(src).unwrap();
+        let m = &spec.machines[0];
+        assert_eq!(m.name, "order");
+        assert_eq!(m.states, vec!["pending", "paid", "shipped", "cancelled"]);
+        assert_eq!(m.initial.as_deref(), Some("pending"));
+        assert_eq!(m.terminal, vec!["shipped", "cancelled"]);
+        assert_eq!(m.transitions.len(), 3);
+        assert!(m.allows("pending", "cancelled"));
+        assert!(!m.allows("cancelled", "pending"));
+        assert_eq!(m.requires[0].first, "paid");
+        assert_eq!(m.requires[0].then, "shipped");
+    }
+
+    #[test]
+    fn machine_words_stay_usable_as_names() {
+        // `machine`/`acyclic` are contextual; inside a machine, `x ->` is a state.
+        let spec = parse(
+            "\
+sort S { machine: Int, acyclic: Int }
+machine m {
+  states initial, done
+  initial initial
+  terminal done
+  initial -> done
+}",
+        )
+        .unwrap();
+        assert_eq!(spec.sorts[0].fields[0].name, "machine");
+        assert!(spec.machines[0].allows("initial", "done"));
+    }
+
+    #[test]
+    fn machine_rejects_duplicate_initial() {
+        let err = parse("machine m {\n initial a\n initial b\n}").unwrap_err();
+        assert!(err.contains("`initial` twice"), "got: {err}");
+    }
+
+    #[test]
+    fn parses_the_hiker_self_spec() {
+        let spec = parse(include_str!("../../../.hiker/hiker.tent")).unwrap();
+        assert_eq!(spec.machines.len(), 1);
+        assert!(spec.relations.iter().any(|r| r.acyclic));
+        assert!(spec.relations.iter().any(|r| r.closure_of.is_some()));
     }
 
     #[test]

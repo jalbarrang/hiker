@@ -33,8 +33,10 @@ jobs:
         with:
           components: clippy
       - uses: swatinem/rust-cache@v2
-      - name: Generate Rust test bridge
-        run: cargo run -p hiker -- gen .hiker/geofence.tent --target rust --module geofence
+      - name: Generate Rust test bridges
+        run: |
+          cargo run -p hiker -- gen .hiker/geofence.tent --target rust --module geofence
+          cargo run -p hiker -- gen .hiker/checkout.tent --target rust --module checkout -o .hiker-cache/rust/checkout.rs
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
@@ -49,6 +51,31 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
-      - name: Generate Rust test bridge
-        run: cargo run -p hiker -- gen .hiker/geofence.tent --target rust --module geofence
+      - name: Generate Rust test bridges
+        run: |
+          cargo run -p hiker -- gen .hiker/geofence.tent --target rust --module geofence
+          cargo run -p hiker -- gen .hiker/checkout.tent --target rust --module checkout -o .hiker-cache/rust/checkout.rs
       - run: cargo test
+
+  # ──────────────────────────────────────────────────────────────
+  # Stage 4: hiker verifies hiker. Every spec must check, and hiker's own
+  # architecture (import direction, no cycles, front end stays agnostic) and
+  # pipeline flow (no command acts on unchecked intent) must hold over facts
+  # extracted from this repo's source.
+  # ──────────────────────────────────────────────────────────────
+  self-verify:
+    name: "4 · hiker verifies hiker"
+    needs: [clippy]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - name: Check every spec
+        run: cargo run -p hiker -- check .hiker/
+      - name: Extract hiker's own facts
+        run: |
+          mkdir -p .hiker-cache
+          python3 scripts/extract_hiker_facts.py > .hiker-cache/hiker-facts.json
+      - name: Verify architecture + flow
+        run: cargo run -p hiker -- verify .hiker/hiker.tent --facts .hiker-cache/hiker-facts.json

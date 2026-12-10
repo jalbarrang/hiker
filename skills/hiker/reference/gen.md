@@ -17,16 +17,54 @@ hiker gen .hiker/tents/<slug>/<slug>.tent --target rust|ts|python --module <impo
 
 ## Correspondence (by convention)
 
-The SUT must expose a **type per sort** and a **function per relation** with names
-and fields matching the spec. The generated test builds random sort values, calls
-the relation function, and asserts it equals the law's oracle.
+The SUT must expose a **type per sort**, a **function per relation**, and a
+**transition function per machine**, with names and fields matching the spec.
+The generated test builds random sort values, calls the relation function, and
+asserts it equals the law's oracle.
 
-| sort/relation | Rust | TypeScript | Python |
+| spec | Rust | TypeScript | Python |
 |---|---|---|---|
 | sort w/ fields | `struct` | object / interface | dataclass (kwargs) |
 | no-field sort | `u32` id | `number` | `int` |
 | relation | `fn r(&a,&b)->bool` | `r(a,b):boolean` | `r(a,b)->bool` |
+| machine | `fn m_can_transition(from:&str,to:&str)->bool` | `m_can_transition(from,to):boolean` | `m_can_transition(from,to)->bool` |
 | framework | proptest | fast-check / vitest | Hypothesis / pytest |
+
+## Derived relations are skipped
+
+A **derived** relation (`relation reaches(a: M, b: M) = imports+`) has no facts
+and no implementation — it is the transitive closure of its base relation, and
+`verify` computes it. So `gen` emits **no test** for a law on it (there is no
+function to call); the law is enforced at `verify` time over the base facts.
+Derived laws therefore never appear in generated output — don't look for them,
+and don't stub a `reaches` function to satisfy a test that isn't there.
+
+## Machines (transition tables)
+
+A `machine` is an explicit state set plus the transitions it allows, so `gen`
+emits one **exhaustive** test per machine instead of a random property test:
+
+| | emitted |
+|---|---|
+| Rust | `#[test] fn machine_<name>()` after the `proptest! { }` block |
+| TypeScript | `test("machine <name>", ...)` |
+| Python | `def test_machine_<name>():` |
+
+Each test asserts, for **every** `(from, to)` pair in `states x states`, that
+`<machine>_can_transition(from, to)` equals the spec's `Machine::allows`, and
+that the undeclared state `"__hiker_undeclared__"` is rejected both as `from`
+and as `to` for every declared state (an implementation that quietly accepts a
+hidden state fails here). Failures name the pair:
+
+```text
+order: pending -> shipped expected false
+```
+
+State names are strings in all three targets, so the mapping from your enum (or
+whatever the SUT really uses) to the spec's names lives in the SUT, in that one
+function. A spec with machines and no laws still emits a valid file: the
+proptest/fast-check/Hypothesis import and block are omitted when nothing uses
+them.
 
 ## Discovery (all runners skip dotted dirs — wire a bridge)
 
@@ -49,10 +87,23 @@ Any target other than `rust | ts | python` is looked up as an executable:
 No crate change is needed to target a new language.
 
 The plugin is run once per `gen`. It reads a JSON **request** on stdin —
-`{ "version": 1, "target", "module", "spec" }` — and writes a JSON
+`{ "version": 2, "target", "module", "spec" }` — and writes a JSON
 **response** on stdout: `{ "filename": "generated_test.go", "code": "..." }`.
 A non-zero exit fails `gen` and prints the plugin's stderr. The full wire shape
 (the ABI) is in `crates/hiker/src/backends/plugin.rs` and the README.
+
+Wire **v2** (`spec` fields):
+
+- `relations[].acyclic: bool` — the relation's own facts must form no cycle.
+- `relations[].closure_of: string | null` — `null` for a base relation, the base
+  relation's name for a derived one (`= base+`).
+- `machines[]: { name, states, initial, terminal, transitions: [{from, to}],
+  requires: [{first, then}] }` — `initial` is `null` if the spec omitted it.
+
+Two obligations that come with v2: a plugin **must skip** any law whose relation
+has a non-null `closure_of` (derived relations are structural, so there is no
+implementation function to call — see the in-tree backends), and should emit the
+equivalent of the `<machine>_can_transition` table test above for each machine.
 
 When wiring a new language, prefer shipping the plugin as a committed (or
 installed) executable and pointing `--target` at it — don't fork hiker.

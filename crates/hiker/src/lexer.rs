@@ -43,6 +43,11 @@ pub enum Tok {
 
     // Implication, separating a law clause's antecedent from its consequent.
     FatArrow, // =>
+
+    // Structure: a machine transition, and a derived relation's definition.
+    Arrow,  // ->
+    Assign, // =
+    Plus,   // +   (transitive closure, as in `= imports+`)
 }
 
 /// A token plus the source line it came from (1-indexed).
@@ -102,6 +107,14 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
             i += 2;
             continue;
         }
+        if c == '-' && i + 1 < chars.len() && chars[i + 1] == '>' {
+            tokens.push(Token {
+                tok: Tok::Arrow,
+                line,
+            });
+            i += 2;
+            continue;
+        }
         if c == '<' && i + 1 < chars.len() && chars[i + 1] == '=' {
             tokens.push(Token { tok: Tok::Le, line });
             i += 2;
@@ -124,6 +137,8 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
             ':' => Some(Tok::Colon),
             '<' => Some(Tok::Lt),
             '>' => Some(Tok::Gt),
+            '=' => Some(Tok::Assign),
+            '+' => Some(Tok::Plus),
             _ => None,
         };
         if let Some(tok) = single {
@@ -221,9 +236,29 @@ mod tests {
     }
 
     #[test]
+    fn structure_tokens() {
+        assert_eq!(
+            kinds("a -> b = r+ =>"),
+            vec![
+                Tok::Ident("a".into()),
+                Tok::Arrow,
+                Tok::Ident("b".into()),
+                Tok::Assign,
+                Tok::Ident("r".into()),
+                Tok::Plus,
+                Tok::FatArrow,
+            ]
+        );
+    }
+
+    #[test]
     fn lexes_the_real_spec_without_error() {
-        let src = include_str!("../../../.hiker/geofence.tent");
-        assert!(tokenize(src).is_ok());
+        for src in [
+            include_str!("../../../.hiker/geofence.tent"),
+            include_str!("../../../.hiker/hiker.tent"),
+        ] {
+            assert!(tokenize(src).is_ok());
+        }
     }
 
     #[test]
