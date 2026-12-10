@@ -29,17 +29,26 @@ hiker verify <file.tent> --facts <facts.json>
 
 ```
 spec      := item*
-item      := sort | relation | law
+item      := sort | relation | law | machine
 sort      := "sort" Ident ( "{" field ("," field)* "}" )?
 field     := Ident ":" Ident                 // type: "Int" or a sort name
-relation  := "forbidden"? "relation" Ident "(" param ("," param)* ")"
+relation  := ("forbidden" | "acyclic")? "relation" Ident
+             "(" param ("," param)* ")" ( "=" Ident "+" )?
 param     := Ident ":" Ident                 // name : sort
 law       := "law" Ident "(" Ident ("," Ident)* ")" "{" clause* "}"
 clause    := pred ( "=>" pred )?             // optional implication
 pred      := expr op expr
 expr      := Int | Ident ( "." Ident )?      // literal | arg | arg.field
 op        := "==" | "<=" | "<" | ">=" | ">"
+machine   := "machine" Ident "{" mitem* "}"
+mitem     := "states" names | "initial" Ident | "terminal" names
+           | "require" Ident "before" Ident | Ident "->" names
+names     := Ident ("," Ident)*
 ```
+
+`acyclic`, `machine`, and the words inside a machine body are contextual: they
+are ordinary names everywhere else. Inside a machine, `x -> ...` always means
+`x` is a state.
 
 - Comments: `//` to end of line.
 - A law body's clauses are implicitly AND-ed.
@@ -54,6 +63,60 @@ op        := "==" | "<=" | "<" | ">=" | ">"
   forbidden relation fs_import_under_routers(f: File)
   ```
 
+## Graphs: `acyclic` and derived relations
+
+Architecture is a graph, and many rules only hold over *chains*:
+
+```
+sort Module { layer: Int, front: Int }
+
+acyclic relation imports(a: Module, b: Module)   // no import cycles, ever
+law imports(a, b) { b.layer <= a.layer }          // each edge points down
+
+relation reaches(a: Module, b: Module) = imports+ // every indirect chain
+law reaches(a, b) { a.front == 1 => b.front == 1 } // front end never reaches out
+```
+
+- `acyclic` — `verify` reports every cycle in the relation's facts, as a path.
+- `= base+` — a **derived** relation: `verify` computes it as the transitive
+  closure of `base`'s facts (never supply its tuples yourself) and checks its
+  laws over every pair, naming the chain on failure. A law on a single edge
+  can't see `a → x → b`; a law on the closure can.
+- Both must be binary over one sort; a derived relation's sorts must match its
+  base. Derived relations are structural only: `gen` emits no test for them.
+
+## Flows: `machine`
+
+A field like `status` that code assigns freely is a **hidden state machine**.
+Declare it so the allowed moves are written down:
+
+```
+machine order_status {
+  states cart, placed, paid, shipped, delivered, cancelled, refunded
+  initial cart
+  terminal delivered, cancelled, refunded   // a run may stop here
+  cart -> placed
+  placed -> paid, cancelled
+  paid -> shipped, refunded
+  shipped -> delivered
+  delivered -> refunded
+  require paid before shipped               // every path to shipped visits paid
+}
+```
+
+The same shape models a **flow** (ordered steps, e.g. hiker's own pipeline in
+`.hiker/hiker.tent`). Three nets apply:
+
+| Net | Catches |
+|---|---|
+| `check` | unknown/duplicate states, no `initial`, a state unreachable from `initial`, a dead end (non-terminal state with no way out), a `require` that some path skips — printed as that path |
+| `gen` | `<machine>_can_transition(from, to)` disagreeing with the table on any pair, or accepting an undeclared state |
+| `verify` | code transitions (facts) not in the table, states the table lacks, and machines the spec doesn't declare at all |
+
+`check` also **warns** when a sort has a field named `status`, `state`,
+`phase`, `stage`, or `step` and no machine named `<sort_snake>_<field>`
+declares it (`Order.status` → `machine order_status`).
+
 ## Type rules ("intent compiles")
 
 The checker rejects:
@@ -64,7 +127,10 @@ The checker rejects:
 4. `x.field` where `x` isn't a law argument or the field doesn't exist on its sort;
 5. an ordering comparison (`<= < >= >`) on non-`Int` operands;
 6. `==` between mismatched sorts;
-7. a law attached to a `forbidden` relation (it allows no facts, so a law is meaningless).
+7. a law attached to a `forbidden` relation (it allows no facts, so a law is meaningless);
+8. an `acyclic` or derived relation that isn't binary over one sort, or a derived
+   relation whose base is unknown, derived, `forbidden`, or of other sorts;
+9. an incoherent `machine` (see the table above).
 
 Rule 4 is the anti-collapse guard: because relation parameters are typed, a law
 argument has a known sort, and you cannot borrow a field it doesn't have.
@@ -122,6 +188,7 @@ The law is the source of truth; the implementation is on trial.
 | sort with fields | `struct` w/ matching fields | object / interface | class (kwargs) |
 | no-field sort | `u32` identity | `number` | `int` |
 | relation | `fn name(&a, &b) -> bool` | `name(a, b): boolean` | `name(a, b) -> bool` |
+| machine `m` | `fn m_can_transition(from: &str, to: &str) -> bool` | `m_can_transition(from, to): boolean` | `m_can_transition(from, to) -> bool` |
 | framework | proptest | fast-check (vitest) | Hypothesis (pytest) |
 
 Names and field names must match the `.tent` spec exactly.
@@ -135,6 +202,8 @@ find the dotted cache dir. Full per-language wiring is in `gen.md`.
 ## Limits
 
 - Laws are comparisons + implication only: no arithmetic, no enumerated literals.
+- Machines check *which* moves are allowed, not *when* (no guards on data);
+  pair a transition with a law or a normal test for its precondition.
 - **Totality** (every case covered, fallback behavior) is not expressible — cover
   it with a normal test.
 - `check` proves internal coherence, not implementation conformance.

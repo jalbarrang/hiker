@@ -10,8 +10,11 @@ description: >-
   might quietly collapse a domain distinction to make a test pass. Sub-commands:
   `create` (set up intent for an initiative), `gen` (wire property tests),
   `check` (compile the intent), `verify` (enforce laws over extracted codebase
-  facts). Not for general feature or UI work.
-version: 1.2.1
+  facts). Also use when code has a status/state/phase field that handlers
+  assign ad hoc (a hidden state machine), when a flow's steps must happen in
+  order, or when dependency rules must hold across indirect import chains.
+  Not for general feature or UI work.
+version: 1.3.0
 ---
 
 # hiker
@@ -51,7 +54,7 @@ Do these before proceeding:
   `OK: N sorts, N relations, N laws` per file (exit 0) or line-numbered errors.
   Run it after every `.tent` edit. (inline; no reference needed)
 
-## The model (4 concepts)
+## The model (5 concepts)
 
 - **sort** — a kind of entity. `sort Tag`, `sort Point { media: Tag, t: Int }`.
   Field types are `Int` or another sort; a no-field sort is an identity.
@@ -63,6 +66,12 @@ Do these before proceeding:
   can't read a field a sort doesn't have. Violations = won't compile.
 - **law** — the predicate(s) a relation must satisfy. Comparisons
   (`== <= < >= >`) AND-ed; a clause may be an implication `a => b`.
+  `acyclic relation` forbids cycles; `relation r(...) = base+` is the transitive
+  closure, so a law holds over indirect chains too.
+- **machine** — an explicit state machine or flow: `states`, `initial`,
+  `terminal`, `a -> b`, `require a before b`. Surface every hidden one (a
+  `status` field handlers assign freely) before an agent changes it.
+  → `reference/grammar.md` (Flows), `reference/verify.md`.
 
 ## Principles
 
@@ -71,6 +80,9 @@ Do these before proceeding:
   unstatable (the anti-collapse guard).
 - A green `check` proves the intent is *internally coherent*, not that the code
   matches it — pair it with tests.
+- **Coding agents changing stateful code**: find the machine first. If it
+  isn't declared, declare it (from the code as it is), `check`, then change
+  code and spec together. A new transition is a spec change a human can review.
 - Generated tests are **gitignored artifacts**: regenerate, never commit, run
   `gen` before the test command.
 

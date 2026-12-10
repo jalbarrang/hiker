@@ -1,0 +1,56 @@
+// hiker.tent — hiker's own architecture, checked by hiker.
+//
+// Facts come from `scripts/extract_hiker_facts.py` (an extractor that lives in
+// this repo, as verify.md requires). CI runs:
+//
+//   python3 scripts/extract_hiker_facts.py > .hiker-cache/hiker-facts.json
+//   hiker verify .hiker/hiker.tent --facts .hiker-cache/hiker-facts.json
+//
+// So a coding agent that wires the checker into a backend, or lets `gen` skip
+// the checker, fails CI with a pointed message instead of shipping drift.
+
+// ---------------------------------------------------------------------------
+// Architecture: the four-stage pipeline only depends "downward".
+// ---------------------------------------------------------------------------
+
+// One Rust module of crates/hiker/src. `layer` orders the pipeline
+// (ast 0 → lexer 1 → parser 2 → checker/eval/facts 3 → verify/backends 4 →
+// main 5). `front` is 1 for the language-agnostic front end
+// (ast, lexer, parser, checker).
+sort Module { layer: Int, front: Int }
+
+// `a` imports `b` (non-test `use crate::...`). No import cycles, ever.
+acyclic relation imports(a: Module, b: Module)
+
+// Dependencies point down the pipeline, never up.
+law imports(a, b) {
+  b.layer <= a.layer
+}
+
+// Everything `a` can reach through any chain of imports.
+relation reaches(a: Module, b: Module) = imports+
+
+// The front end stays language-agnostic: nothing it reaches, even indirectly,
+// may be target-specific (backends) or fact-specific (eval/facts/verify).
+law reaches(a, b) {
+  a.front == 1 => b.front == 1
+}
+
+// ---------------------------------------------------------------------------
+// Flow: every CLI command walks the pipeline in order. The stage each command
+// reaches is extracted from the calls it makes in main.rs.
+// ---------------------------------------------------------------------------
+
+machine pipeline {
+  states source, ast, checked, tests, verdict
+  initial source
+  terminal checked, tests, verdict
+
+  source -> ast
+  ast -> checked
+  checked -> tests, verdict
+
+  // Neither `gen` nor `verify` may act on intent that did not compile.
+  require checked before tests
+  require checked before verdict
+}

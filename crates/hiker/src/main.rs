@@ -22,8 +22,10 @@
 //!
 //!   hiker verify <file.tent> --facts <facts.json>
 //!       Checks first, then evaluates the spec's laws against facts extracted
-//!       from a real codebase (the JSON `--facts` file). Exits 0 if every law
-//!       holds, or prints each structural violation and exits 1.
+//!       from a real codebase (the JSON `--facts` file): import cycles, laws
+//!       over derived (`= base+`) relations, and code transitions against each
+//!       declared `machine`. Exits 0 if everything holds, or prints each
+//!       violation and exits 1.
 
 // Tests write temp files and use `.unwrap()` for brevity; production code may not
 // (see the disallowed-methods ban in clippy.toml).
@@ -175,10 +177,11 @@ fn cmd_check(args: &[String]) -> ExitCode {
                     String::new()
                 };
                 println!(
-                    "{prefix}OK: {} sorts, {} relations, {} laws",
+                    "{prefix}OK: {} sorts, {} relations, {} laws, {} machines",
                     spec.sorts.len(),
                     spec.relations.len(),
-                    spec.laws.len()
+                    spec.laws.len(),
+                    spec.machines.len()
                 );
             }
             Err(_) => {
@@ -299,7 +302,11 @@ fn cmd_gen(args: &[String]) -> ExitCode {
         eprintln!("error: cannot write `{out}`: {e}");
         return ExitCode::FAILURE;
     }
-    println!("wrote {out} ({} laws -> {target} tests)", spec.laws.len());
+    println!(
+        "wrote {out} ({} laws, {} machines -> {target} tests)",
+        spec.laws.len(),
+        spec.machines.len()
+    );
     ExitCode::SUCCESS
 }
 
@@ -357,7 +364,11 @@ fn run_verify(spec_path: &str, facts_path: &str) -> u8 {
 
     let violations = verify::verify(&spec, &facts);
     if violations.is_empty() {
-        println!("OK: 0 violations across {} laws", spec.laws.len());
+        println!(
+            "OK: 0 violations across {} laws, {} machines",
+            spec.laws.len(),
+            spec.machines.len()
+        );
         0
     } else {
         eprintln!("verify FAILED: {} violation(s):", violations.len());

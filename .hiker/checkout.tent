@@ -1,0 +1,30 @@
+// checkout.tent — a hidden state machine, made explicit.
+//
+// An order's `status` is the classic hidden state machine: every handler
+// assigns it, nobody owns the full picture, and a coding agent "fixing" one
+// handler can quietly add a shortcut (ship before payment, refund an unpaid
+// order). Declaring the machine gives three nets:
+//
+//   check   — the table is coherent: every state reachable, no dead ends, and
+//             every `require` holds on every path (the checker names the path
+//             that breaks it);
+//   gen     — `order_status_can_transition(from, to)` in the code must match
+//             this table exactly, for every pair of states;
+//   verify  — transitions extracted from the code (facts) must be in the table,
+//             and a state the table lacks is reported as hidden state.
+
+machine order_status {
+  states cart, placed, paid, shipped, delivered, cancelled, refunded
+  initial cart
+  terminal delivered, cancelled, refunded
+
+  cart -> placed
+  placed -> paid, cancelled
+  paid -> shipped, refunded
+  shipped -> delivered
+  delivered -> refunded
+
+  // Money first: nothing ships, and nothing is refunded, before payment.
+  require paid before shipped
+  require paid before refunded
+}
