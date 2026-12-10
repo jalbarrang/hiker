@@ -131,24 +131,35 @@ fn verify_derived(
         let mut parent: HashMap<&str, &str> = HashMap::new();
         let mut visited: HashSet<&str> = HashSet::from([start]);
         let mut queue = VecDeque::from([start]);
+        // The first node (in BFS order) with an edge back to `start`: `start`
+        // lies on a cycle, so `(start, start)` is in the closure too.
+        let mut closes_cycle: Option<&str> = None;
         while let Some(node) = queue.pop_front() {
             for &next in &graph[node] {
+                if next == start && closes_cycle.is_none() {
+                    closes_cycle = Some(node);
+                }
                 if visited.insert(next) {
                     parent.insert(next, node);
                     queue.push_back(next);
                 }
             }
         }
-        // A node never reaches itself here: the closure is irreflexive, so a
-        // self pair adds no evidence.
-        let mut targets: Vec<&str> = visited
-            .iter()
-            .copied()
-            .filter(|target| *target != start)
-            .collect();
+        let mut targets: Vec<&str> = visited.iter().copied().collect();
         targets.sort_unstable();
         for target in targets {
-            let path = chain(&parent, start, target);
+            let path = if target == start {
+                // A self pair exists only through a cycle; its witness is the
+                // cycle `start -> ... -> start`.
+                let Some(last) = closes_cycle else {
+                    continue;
+                };
+                let mut path = chain(&parent, start, last);
+                path.push(start.to_string());
+                path
+            } else {
+                chain(&parent, start, target)
+            };
             let ids = vec![start.to_string(), target.to_string()];
             check_tuple(law, relation, &ids, facts, Some(&path), out);
         }
@@ -587,6 +598,40 @@ forbidden relation fs_import_in_adapter(f: File)",
 
         let no_fact = facts(r#"{ "instances": {} }"#);
         assert_eq!(verify(&spec, &no_fact), Vec::new());
+    }
+
+    #[test]
+    fn closure_includes_self_pairs_through_a_cycle() {
+        // A strict "points down" law on the closure must see `a` reaching itself
+        // through `a -> b -> a`, even when the base is not marked `acyclic`.
+        let spec = parse(
+            "\
+sort M { layer: Int }
+relation imports(a: M, b: M)
+relation reaches(a: M, b: M) = imports+
+law reaches(a, b) { b.layer < a.layer }",
+        )
+        .unwrap();
+        let cyclic = facts(
+            r#"{ "instances": { "M": [ {"id":"a","fields":{"layer":1}}, {"id":"b","fields":{"layer":0}} ] },
+                 "tuples": { "imports": [ ["a","b"], ["b","a"] ] } }"#,
+        );
+        let v = verify(&spec, &cyclic);
+        let self_pair = v
+            .iter()
+            .find(|viol| viol.args == ["a", "a"])
+            .expect("(a, a) is in the closure");
+        assert!(
+            self_pair.detail.ends_with("(via a -> b -> a)"),
+            "got: {self_pair:?}"
+        );
+
+        // Without the cycle, no self pair exists and the law holds.
+        let dag = facts(
+            r#"{ "instances": { "M": [ {"id":"a","fields":{"layer":1}}, {"id":"b","fields":{"layer":0}} ] },
+                 "tuples": { "imports": [ ["a","b"] ] } }"#,
+        );
+        assert_eq!(verify(&spec, &dag), Vec::new());
     }
 
     const ARCH: &str = "\

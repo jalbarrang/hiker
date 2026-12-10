@@ -139,8 +139,9 @@ witness on failure:
 - Never emit `reaches` tuples yourself — `check_facts` rejects them.
 - No base tuples means no pairs, so the law holds trivially. A derived relation
   **never** falls back to cross-product: lack of evidence is not evidence.
-- Cyclic bases terminate (the walk keeps a visited set), and a node is never
-  reported as reaching itself.
+- Cyclic bases terminate (the walk keeps a visited set). A node on a cycle
+  reaches itself, so `(a, a)` is a closure pair with the cycle as its witness: a
+  strict law like `b.layer < a.layer` catches the cycle even without `acyclic`.
 
 Use the closure when the rule is about chains — "the front end reaches nothing
 target-specific", "a router never transitively depends on the database". A law on
