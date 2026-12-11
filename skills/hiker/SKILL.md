@@ -14,7 +14,7 @@ description: >-
   assign ad hoc (a hidden state machine), when a flow's steps must happen in
   order, or when dependency rules must hold across indirect import chains.
   Not for general feature or UI work.
-version: 1.3.0
+version: 1.3.1
 ---
 
 # hiker
@@ -42,7 +42,8 @@ Do these before proceeding:
 ## Commands
 
 - **`create`** — capture an initiative / plan / domain's intent into a new
-  `.tent` and wire a check script. → `reference/create.md`
+  `.tent` (mappings, distinctions, lifecycles as `machine`s, layering rules)
+  and wire a check script. → `reference/create.md`
 - **`gen`** — emit property tests from a spec and wire them into the project's
   test runner (rust/ts/python, or an external backend plugin for other
   languages). → `reference/gen.md`
@@ -51,7 +52,7 @@ Do these before proceeding:
   `reference/verify.md`
 - **`check`** — `hiker check .hiker` (dirs recurse for `.tent`; single files
   work too; with no paths it reads `.hikerconf` globs). Prints
-  `OK: N sorts, N relations, N laws` per file (exit 0) or line-numbered errors.
+  `OK: N sorts, N relations, N laws, N machines` per file (exit 0) or line-numbered errors.
   Run it after every `.tent` edit. (inline; no reference needed)
 
 ## The model (5 concepts)
