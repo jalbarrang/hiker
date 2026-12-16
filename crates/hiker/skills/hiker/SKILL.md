@@ -30,7 +30,9 @@ conforms** (`verify` evaluates the same laws over extracted codebase facts).
 
 Do these before proceeding:
 
-1. **Locate intent.** Each intent is a folder `.hiker/tents/<slug>/` holding
+1. **Locate intent.** If the repo has no `.hiker/` yet, run `hiker init` to
+   scaffold it (creates `.hiker/`, `.hikerconf`, and gitignores
+   `.hiker-cache/`). Each intent is a folder `.hiker/tents/<slug>/` holding
    `<slug>.tent` (the spec) and `CONTEXT.md` (what it means + code anchors).
    Read any `CONTEXT.md`, then `hiker check` each `<slug>.tent` to confirm the
    intent still compiles. If `hiker` isn't on PATH:

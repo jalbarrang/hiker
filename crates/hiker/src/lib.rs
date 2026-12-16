@@ -18,6 +18,8 @@ pub mod backends;
 pub mod checker;
 pub mod eval;
 pub mod facts;
+pub mod init;
 pub mod lexer;
 pub mod parser;
+pub mod skill;
 pub mod verify;

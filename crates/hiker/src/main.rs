@@ -26,15 +26,27 @@
 //!       over derived (`= base+`) relations, and code transitions against each
 //!       declared `machine`. Exits 0 if everything holds, or prints each
 //!       violation and exits 1.
+//!
+//!   hiker skill [--project | --user] [--dir <path>]
+//!       Installs the bundled agent skill (SKILL.md + reference/) into
+//!       `.agents/skills/hiker` in the current project or the user's home
+//!       directory. With no target flag it prompts for project vs user.
+//!
+//!   hiker init [<path>]
+//!       Prepares a folder (default: current directory) to use hiker: creates
+//!       `.hiker/`, writes `.hikerconf` with the default `.tent` glob, and
+//!       ensures `.hiker-cache/` is in `.gitignore`. Existing files are kept.
 
 // Tests write temp files and use `.unwrap()` for brevity; production code may not
 // (see the disallowed-methods ban in clippy.toml).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
 use hiker::backends::{self, EmitOptions};
-use hiker::{checker, facts, parser, verify};
+use hiker::skill::Layout;
+use hiker::{checker, facts, init, parser, skill, verify};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,6 +54,8 @@ fn main() -> ExitCode {
         Some("check") => cmd_check(&args[1..]),
         Some("gen") => cmd_gen(&args[1..]),
         Some("verify") => cmd_verify(&args[1..]),
+        Some("skill") => cmd_skill(&args[1..]),
+        Some("init") => cmd_init(&args[1..]),
         Some("--version" | "-V" | "version") => {
             println!("hiker {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -57,6 +71,10 @@ fn main() -> ExitCode {
                 backends::TARGETS.join("|")
             );
             eprintln!("  hiker verify <file.tent> --facts <facts.json>");
+            eprintln!("  hiker skill [--project | --user] [--dir <path>]");
+            eprintln!("              (install the bundled agent skill)");
+            eprintln!("  hiker init [<path>]");
+            eprintln!("              (create .hiker/, .hikerconf, and gitignore .hiker-cache/)");
             ExitCode::FAILURE
         }
     }
@@ -308,6 +326,145 @@ fn cmd_gen(args: &[String]) -> ExitCode {
         spec.machines.len()
     );
     ExitCode::SUCCESS
+}
+
+fn cmd_skill(args: &[String]) -> ExitCode {
+    let mut scope: Option<Layout> = None;
+    let mut custom_dir: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--project" => scope = Some(Layout::Project),
+            "--user" | "--global" => scope = Some(Layout::User),
+            "--dir" => {
+                i += 1;
+                match args.get(i) {
+                    Some(path) => custom_dir = Some(path.clone()),
+                    None => {
+                        eprintln!("error: --dir requires a path");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            other => {
+                eprintln!("unexpected argument `{other}`");
+                eprintln!("usage: hiker skill [--project | --user] [--dir <path>]");
+                return ExitCode::FAILURE;
+            }
+        }
+        i += 1;
+    }
+
+    let dir = if let Some(dir) = custom_dir {
+        if scope.is_some() {
+            eprintln!("error: --dir cannot be combined with --project or --user");
+            return ExitCode::FAILURE;
+        }
+        std::path::PathBuf::from(dir)
+    } else {
+        let scope = match scope {
+            Some(s) => s,
+            None => match prompt_scope() {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            },
+        };
+        let cwd = match std::env::current_dir() {
+            Ok(cwd) => cwd,
+            Err(e) => {
+                eprintln!("error: cannot determine current directory: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        match scope.dir(&cwd) {
+            Ok(dir) => dir,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    };
+
+    match skill::install_to(&dir) {
+        Ok(count) => {
+            println!("installed hiker skill ({count} files) -> {}", dir.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Ask the user whether to install for this project or their user account.
+fn prompt_scope() -> Result<Layout, String> {
+    if !std::io::stdin().is_terminal() {
+        return Err("no install target given; pass --project, --user, or --dir <path>".to_string());
+    }
+    println!("Install the hiker agent skill:");
+    println!("  [p] project  .agents/skills/hiker   (this repository)");
+    println!("  [u] user     ~/.agents/skills/hiker  (all repositories)");
+    print!("choice [p/u]: ");
+    std::io::stdout()
+        .flush()
+        .map_err(|e| format!("cannot write prompt: {e}"))?;
+    let mut input = String::new();
+    std::io::stdin()
+        .read_line(&mut input)
+        .map_err(|e| format!("cannot read choice: {e}"))?;
+    match input.trim().to_ascii_lowercase().as_str() {
+        "p" | "project" => Ok(Layout::Project),
+        "u" | "user" => Ok(Layout::User),
+        other => Err(format!("unknown choice `{other}` (expected p or u)")),
+    }
+}
+
+fn cmd_init(args: &[String]) -> ExitCode {
+    let mut path: Option<&str> = None;
+    for arg in args {
+        match arg.as_str() {
+            other if path.is_none() && !other.starts_with('-') => path = Some(other),
+            other => {
+                eprintln!("unexpected argument `{other}`");
+                eprintln!("usage: hiker init [<path>]");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let root = path.map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from);
+
+    match init::init(&root) {
+        Ok(report) => {
+            let (dir, config, gitignore) = init::paths(&root);
+            if report.created_dir {
+                println!("created {}", dir.display());
+            } else {
+                println!("exists  {} (left unchanged)", dir.display());
+            }
+            if report.wrote_config {
+                println!("wrote   {} (files: .hiker/**/*.tent)", config.display());
+            } else {
+                println!("exists  {} (left unchanged)", config.display());
+            }
+            if report.updated_gitignore {
+                println!("updated {} (+ .hiker-cache/)", gitignore.display());
+            } else {
+                println!(
+                    "exists  {} (already ignores .hiker-cache/)",
+                    gitignore.display()
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn cmd_verify(args: &[String]) -> ExitCode {

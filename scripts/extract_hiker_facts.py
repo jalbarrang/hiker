@@ -2,7 +2,7 @@
 """Extract hiker's own architecture facts for `hiker verify .hiker/hiker.tent`.
 
 hiker never reads source code; extractors live in the consuming repo (see
-skills/hiker/reference/verify.md). This one is hiker's own, so it is the
+crates/hiker/skills/hiker/reference/verify.md). This one is hiker's own, so it is the
 worked example of what an extractor looks like:
 
   * `Module` instances: one per module under crates/hiker/src (the backends/
@@ -33,6 +33,8 @@ LAYERS = {
     "facts": (3, 0),
     "verify": (4, 0),
     "backends": (4, 0),
+    "skill": (4, 0),
+    "init": (4, 0),
     "main": (5, 0),
 }
 

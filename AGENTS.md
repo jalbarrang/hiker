@@ -59,7 +59,7 @@ crate.
 - **`verify` is conformance over EXTERNAL facts; hiker never extracts.** The
   extractors (import graph → `facts.json`, grep → forbidden tuples) live in the
   consuming repo, not the crate. Owner of the fact format + population modes:
-  `crates/hiker/src/verify.rs` + `skills/hiker/reference/verify.md`.
+  `crates/hiker/src/verify.rs` + `crates/hiker/skills/hiker/reference/verify.md`.
 - **Spec↔code correspondence is by name convention** (documented in each
   backend). The generated tests call functions/structs that must match the
   `.tent` names; a mismatch fails at the target compiler, not in `check`.
@@ -104,14 +104,16 @@ crates/hiker/src/
   backends/mod.rs             Backend trait, for_target(), TARGETS, resolve() (owner)
   backends/plugin.rs          external-backend lookup + JSON wire ABI (plugin contract)
   backends/{rust,typescript,python}.rs   codegen per target
-  main.rs                     CLI: check / gen / verify / --version
+  skill.rs                    embedded agent skill installer (`hiker skill`)
+  init.rs                     project scaffolding (`hiker init`)
+  main.rs                     CLI: check / gen / verify / skill / --version
+crates/hiker/skills/hiker/    the agent skill (SKILL.md + reference/), embedded in the binary
 .hiker/geofence.tent          canonical worked-example spec
 .hiker/checkout.tent          state-machine example (order lifecycle)
 .hiker/hiker.tent             hiker's own architecture + pipeline flow
 examples/geofence/            system-under-test the generated Rust tests run against
 examples/checkout/            SUT for checkout.tent's transition-table test
 scripts/extract_hiker_facts.py  extractor: hiker source → facts for hiker.tent
-skills/hiker/                 agent skill (SKILL.md + reference/)
 scripts/release-version.sh    channel + version resolver
 install                       channel-aware installer (repo slug: jalbarrang/hiker)
 .github/workflows/            ci.yml (fmt→clippy→test), release.yml (channels)

@@ -24,7 +24,7 @@ intent) and live in `.hiker/`.
    extracted from the real codebase* (an import graph, a banned-import grep), so
    **structural** invariants (dependency direction, "no fs under routers/") fail
    on a real violation, not just a generated one. See
-   [`skills/hiker/reference/verify.md`](skills/hiker/reference/verify.md).
+   [`crates/hiker/skills/hiker/reference/verify.md`](crates/hiker/skills/hiker/reference/verify.md).
 
 ## The language (4 concepts)
 
@@ -70,7 +70,7 @@ hiker checks itself this way: [`.hiker/hiker.tent`](.hiker/hiker.tent) pins its
 own import direction and CLI pipeline flow, over facts from
 [`scripts/extract_hiker_facts.py`](scripts/extract_hiker_facts.py).
 
-Full grammar + type rules: [`skills/hiker/reference/grammar.md`](skills/hiker/reference/grammar.md).
+Full grammar + type rules: [`crates/hiker/skills/hiker/reference/grammar.md`](crates/hiker/skills/hiker/reference/grammar.md).
 Worked specs: [`.hiker/geofence.tent`](.hiker/geofence.tent),
 [`.hiker/checkout.tent`](.hiker/checkout.tent).
 
@@ -156,6 +156,9 @@ hiker check                                         # no args: reads .hikerconf 
 hiker gen    .hiker/geofence.tent --target rust --module geofence   # emit the test bridge
 hiker gen    .hiker/geofence.tent --target ts --module ../src/geo
 hiker verify .hiker/geofence.tent --facts facts.json   # conformance over extracted facts
+hiker init                                         # create .hiker/, .hikerconf, gitignore cache
+hiker skill  --project                              # install the agent skill in this repo
+hiker skill  --user                                 # install it for your user account
 hiker --version
 ```
 
@@ -171,6 +174,15 @@ hiker --version
   `forbidden relation` flags any matching fact.
 - `check` **warns** on a relation with no law (declared but unenforced) and
   **errors** on an empty law body (constrains nothing).
+- `init [<path>]` prepares a folder (default: current directory) to use hiker:
+  creates `.hiker/`, writes `.hikerconf` with
+  `{ "files": [".hiker/**/*.tent"] }`, and adds `.hiker-cache/` to
+  `.gitignore`. Existing files are left untouched, so it is safe to re-run.
+- `skill` writes the bundled agent skill (`SKILL.md` + `reference/`) to
+  `.agents/skills/hiker` — under the current project (`--project`) or your home
+  directory (`--user`). With no flag it prompts; `--dir <path>` installs to a
+  custom location. The files are embedded in the binary, so no network is
+  needed and the skill always matches the hiker version.
 
 ## Generated tests are disposable
 
@@ -249,8 +261,8 @@ See [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ```
 crates/hiker/         the compiler + CLI (lexer, parser, checker, backends + plugin ABI)
+crates/hiker/skills/  the agent skill (SKILL.md + reference/), embedded in the binary
 .hiker/geofence.tent  the worked-example intent spec
-skills/hiker/         the agent skill: how to author and check intent
 examples/geofence/    system-under-test the generated tests run against (Rust)
 scripts/ + install    release-version resolver + channel-aware installer (install.ps1 = Windows)
 action.yml            composite GitHub Action: install hiker + check/verify in CI

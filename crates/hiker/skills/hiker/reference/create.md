@@ -73,10 +73,10 @@ Each intent gets its own folder so a repo can hold several:
 
 6. **Wire a script** so the team/agents run it (check every tent):
    - npm/pnpm: `"intent": "hiker check .hiker"` (directories recurse for `.tent`).
-   - Or drop a `.hikerconf` at the repo root — `{ "files": [".hiker/**/*.tent"] }` —
-     and the script is just `hiker check`.
+   - Or run `hiker init` once: it writes `.hikerconf`
+     (`{ "files": [".hiker/**/*.tent"] }`) and adds `.hiker-cache/` to
+     `.gitignore`, so the script is just `hiker check`.
    - Make/justfile: an `intent` target with the same command.
-   - Gitignore generated output: add `.hiker-cache/`.
 
 7. **Optional — generate the bridge.** If a concrete function already implements
    the relation, run the `gen` flow (`gen.md`) to emit property tests against it.
